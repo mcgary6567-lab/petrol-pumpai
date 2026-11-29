@@ -661,7 +661,8 @@ tankerTrack.get("/tanker-quick", requirePerm("stock.manage"), h((req) => usualRo
 /** close a trip (by the manager, the driver's button, or entering the destination) and tell the managers */
 function closeTrip(r: any, how: "manager" | "driver" | "auto", at = now()) {
   run("UPDATE tanker_trips SET status='arrived', arrived_at=?, arrived_auto=? WHERE id=?", at, how === "auto" ? 1 : 0, r.id);
-  run("UPDATE tanker_visits SET out_at=? WHERE trip_id=? AND out_at IS NULL AND place_id<>COALESCE(?, -1)", at, r.id, r.to_place_id ?? null);
+  // the trip is over: every place visit ends now (the destination too — nothing updates it after this)
+  run("UPDATE tanker_visits SET out_at=? WHERE trip_id=? AND out_at IS NULL", at, r.id);
   const atPump = r.to_place_id ? get("SELECT kind FROM tanker_places WHERE id=?", r.to_place_id)?.kind === "pump" : false;
   if (how !== "manager")
     notify(r.tenant_id, staff(r.tenant_id, ["admin", "manager"]), { type: "tanker_arrived", data: { trip_id: r.id }, whatsapp: false,

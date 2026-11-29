@@ -271,7 +271,7 @@ function RoutePanel({ r, cursor, setCursor, onClose, onChanged }: { r: any; curs
               {!s.place_id && <a className="ml-1 text-xs underline" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${s.lat},${s.lng}`}>map</a>}</li>))}</ul> : r.trip.state !== "stopped" && <p className="text-sm text-slate-400">Koi nahi</p>}</div>
         <div><div className="mb-1 text-xs font-semibold text-slate-500">JAGAHEN (aana → jana)</div>
           {r.visits.length ? <ul className="space-y-1 text-sm">{r.visits.map((v: any) => (
-            <li key={v.id}>{KIND[v.place_kind]?.split(" ")[0]} {v.place_name}: {hm(v.in_at)} → {v.out_at ? hm(v.out_at) : "abhi"} <span className="text-slate-500">({dur(v.in_at, v.out_at ?? new Date().toISOString())})</span></li>))}</ul> : <p className="text-sm text-slate-400">Koi saved jagah nahi aayi</p>}</div>
+            <li key={v.id}>{KIND[v.place_kind]?.split(" ")[0]} {v.place_name}: {hm(v.in_at)} → {v.out_at ? hm(v.out_at) : r.trip.status === "running" ? "abhi" : hm(r.trip.arrived_at)} <span className="text-slate-500">({dur(v.in_at, v.out_at ?? (r.trip.status === "running" ? new Date().toISOString() : r.trip.arrived_at))})</span></li>))}</ul> : <p className="text-sm text-slate-400">Koi saved jagah nahi aayi</p>}</div>
         <div><div className="mb-1 text-xs font-semibold text-slate-500">EVENTS</div>
           {r.events.length ? <ul className="space-y-1 text-sm">{r.events.map((e: any, i: number) => (
             <li key={i}>{EV[e.kind] ?? e.kind} · {hm(e.at)}{e.value != null ? ` · ${e.kind === "off_route" ? e.value : Math.round(e.value)}${e.kind === "overspeed" || e.kind === "night" ? " km/h" : e.kind === "low_battery" ? "%" : e.kind === "off_route" ? " km door" : " min"}` : ""}{e.note ? ` · ${e.note}` : ""}</li>))}</ul> : <p className="text-sm text-slate-400">Sab theek</p>}</div>
@@ -730,12 +730,12 @@ function FleetSetup({ tankers, drivers, onChange }: { tankers: any[]; drivers: a
                 onChange={(e) => patchT(x.id, { driver_id: e.target.value ? Number(e.target.value) : null }, "Driver badal gaya")}>
                 <option value="">— driver nahi —</option>{drivers.map((y: any) => <option key={y.id} value={y.id}>{y.name}</option>)}</select>
               <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${x.number} list se hatayein? (Purane trips mehfooz rahenge)`)) patchT(x.id, { active: false }, "Tanker hata diya"); }}>hatayein</button>
-              {openT === x.id && <div className="grid w-full gap-2 rounded-lg bg-slate-50 p-2 sm:grid-cols-4">
+              {openT === x.id && <div className="grid w-full gap-2 rounded-lg bg-slate-50 p-2 sm:grid-cols-2">
                 {([["fitness_expiry", "Fitness khatam"], ["permit_expiry", "Route permit khatam"], ["insurance_expiry", "Insurance khatam"]] as const).map(([k, l]) => (
                   <Field key={k} label={l}><input className="input !py-1 text-xs" type="date" defaultValue={x[k] ?? ""} onBlur={(e) => { if ((e.target.value || null) !== (x[k] ?? null)) patchT(x.id, { [k]: e.target.value || null }, "Save"); }} />
                     {x[k] && <span className={`text-[11px] ${daysLeft(x[k]) < 0 ? "font-semibold text-rose-700" : daysLeft(x[k]) <= 15 ? "text-amber-700" : "text-slate-500"}`}>{daysLeft(x[k]) < 0 ? "khatam ho chuka" : `${daysLeft(x[k])} din baqi`}</span>}</Field>))}
                 <Field label="Diesel average (km/L)"><input className="input !py-1 text-xs" type="number" step="0.1" min={0.5} defaultValue={x.kmpl ?? ""} placeholder="setting wala" onBlur={(e) => { const v = e.target.value ? Number(e.target.value) : null; if (v !== (x.kmpl ?? null)) patchT(x.id, { kmpl: v }, "Save"); }} /></Field>
-                <p className="text-[11px] text-slate-500 sm:col-span-4">Khatam hone se pehle subah alert aata hai. Kul track: {num(x.km_total ?? 0)} km.</p>
+                <p className="text-[11px] text-slate-500 sm:col-span-2">Khatam hone se pehle subah alert aata hai. Kul track: {num(x.km_total ?? 0)} km.</p>
               </div>}
             </li>))}</ul> : <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Abhi koi tanker nahi.</p>}
           <form onSubmit={addTanker} className="mt-2 flex flex-wrap items-end gap-2">
