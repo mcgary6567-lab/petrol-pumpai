@@ -11,8 +11,9 @@ import { TANKER_STATE as STATE } from "./tankerState";
 const esc = (s: string) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 const pin = (color: string, label: string) => L.divIcon({ className: "", iconSize: [1, 1], iconAnchor: [0, 0],
   html: `<div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center"><div style="background:${color};color:#fff;font:600 11px system-ui;padding:2px 6px;border-radius:6px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.35)">🚚 ${esc(label)}</div><div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:8px solid ${color}"></div></div>` });
-const PLACE_COLOR: Record<string, string> = { depot: "#7c3aed", pump: "#059669", client: "#0284c7", other: "#64748b" };
-const PLACE_ICON: Record<string, string> = { depot: "🏭", pump: "⛽", client: "🏢", other: "📍" };
+const PLACE_COLOR: Record<string, string> = { depot: "#7c3aed", pump: "#059669", client: "#0284c7", other: "#64748b", suspect: "#e11d48" };
+const PLACE_ICON: Record<string, string> = { depot: "🏭", pump: "⛽", client: "🏢", other: "📍", suspect: "⚠️" };
+const BASE_KEY = "pumpai.tankerMap.base";
 
 type Props = {
   trips: any[]; route?: any; sel?: number | null; onSel?: (id: number) => void; className?: string;
@@ -29,7 +30,16 @@ export default function TankerMap({ trips, route, sel, onSel, className = "h-[36
   useEffect(() => {
     if (!box.current || map.current) return;
     map.current = L.map(box.current, { zoomControl: true }).setView([31.52, 74.35], 7);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap", referrerPolicy: "strict-origin-when-cross-origin" } as any).addTo(map.current);
+    // road map (OpenStreetMap) or satellite photo (Esri World Imagery, with place names on top) — the choice is remembered
+    const roads = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap", referrerPolicy: "strict-origin-when-cross-origin" } as any);
+    const sat = L.layerGroup([
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18, attribution: "Tiles © Esri — Esri, Maxar, Earthstar Geographics" }),
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18 }),
+    ]);
+    let base = "roads"; try { base = localStorage.getItem(BASE_KEY) || "roads"; } catch { /* storage blocked */ }
+    (base === "sat" ? sat : roads).addTo(map.current);
+    L.control.layers({ "🗺 Naqsha": roads, "🛰 Satellite": sat }, undefined, { position: "topright" }).addTo(map.current);
+    map.current.on("baselayerchange", (e: any) => { try { localStorage.setItem(BASE_KEY, e.layer === sat ? "sat" : "roads"); } catch { /* storage blocked */ } });
     layer.current = L.layerGroup().addTo(map.current);
     map.current.on("click", (e: L.LeafletMouseEvent) => pickRef.current?.({ lat: Math.round(e.latlng.lat * 1e6) / 1e6, lng: Math.round(e.latlng.lng * 1e6) / 1e6 }));
     return () => { map.current?.remove(); map.current = null; };

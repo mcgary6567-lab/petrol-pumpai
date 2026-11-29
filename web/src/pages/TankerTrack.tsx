@@ -11,6 +11,7 @@ import { PRODUCTS, activeProducts, num } from "../lib/format";
 import { Ur } from "../components/VoiceShell";
 import { TANKER_STATE as STATE } from "../components/tankerState";
 import { useTankerLive } from "../components/useTankerLive";
+import { DropsEditor, DueStrip, Hotspots, InfoModal, MaintSetup, MoneyPanel, PendingExpenses, dropsBody, type Drop } from "../components/TankerPro";
 const TankerMap = lazy(() => import("../components/TankerMap"));
 
 const ago = (min: number | null) => (min == null ? "—" : min < 1 ? "abhi" : min < 60 ? `${min} min pehle` : `${Math.floor(min / 60)} ghante ${min % 60} min pehle`);
@@ -18,10 +19,13 @@ const tm = (s?: string | null) => (s ? new Date(s).toLocaleString("en-PK", { day
 const hm = (s?: string | null) => (s ? new Date(s).toLocaleTimeString("en-PK", { hour: "2-digit", minute: "2-digit" }) : "—");
 const linkOf = (token: string) => `${window.location.origin}/t/${token}`;
 const clientLinkOf = (token: string) => `${window.location.origin}/c/${token}`;
+const pkrS = (n: number) => `Rs ${Math.round(n).toLocaleString("en-PK")}`;
 const mins = (m: number | null | undefined) => (m == null ? "—" : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`);
 const dur = (a?: string | null, b?: string | null) => (!a || !b ? "—" : mins((Date.parse(b) - Date.parse(a)) / 60_000));
 const KIND: Record<string, string> = { depot: "🏭 Depot", pump: "⛽ Apna pump", client: "🏢 Client", other: "📍 Doosri" };
-const EV: Record<string, string> = { overspeed: "🏎 Over-speed", night: "🌙 Raat ko", unknown_stop: "⏸ Anjaan stop", low_battery: "🔋 Battery kam", no_trip: "🚫 Bina trip", power_cut: "🔌 Taar kati" };
+const EV: Record<string, string> = { overspeed: "🏎 Over-speed", night: "🌙 Raat ko", unknown_stop: "⏸ Anjaan stop", low_battery: "🔋 Battery kam", no_trip: "🚫 Bina trip", power_cut: "🔌 Taar kati",
+  off_route: "↪️ Raste se hata", late: "🐢 Der", idle: "⛽ Engine khara", seal_mismatch: "🔓 Seal nahi mila" };
+const daysLeft = (d: string) => Math.round((Date.parse(`${d}T00:00:00+05:00`) - Date.parse(`${new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10)}T00:00:00+05:00`)) / 86_400_000);
 const pkToday = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const daysAgo = (n: number) => new Date(Date.now() + 5 * 3600_000 - n * 86_400_000).toISOString().slice(0, 10);
 
@@ -36,6 +40,7 @@ export default function TankerTrack() {
   const [sel, setSel] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [link, setLink] = useState<any>(null);
+  const [info, setInfo] = useState<any>(null);
   const [tab, setTab] = useState<Tab>("live");
   const [show, setShow] = useState<string>("all");
   const route = useApi<any>(sel ? `/tanker-trips/${sel}` : null);
@@ -95,17 +100,20 @@ export default function TankerTrack() {
         <TankerMap trips={tab === "live" ? shown : active} route={route.data} sel={sel} onSel={setSel} places={data.places} cursor={cursor} className="h-[320px] sm:h-[420px]"
           onPick={tab === "places" && picking ? (p) => { setPick(p); setPicking(false); } : undefined} picked={tab === "places" ? pick : null} />
       </Suspense>}
-      {withMap && sel && route.data && <RoutePanel r={route.data} cursor={cursor} setCursor={setCursor} onClose={() => setSel(null)} />}
+      {withMap && sel && route.data && <RoutePanel r={route.data} cursor={cursor} setCursor={setCursor} onClose={() => setSel(null)} onChanged={() => { route.reload(); reload(); }} />}
       {tab === "history" ? <History data={data} onRepeat={again} busy={busy} onOpen={openTrip} />
-        : tab === "report" ? <Report />
+        : tab === "report" ? <Report places={data.places} onChange={reload} />
         : tab === "places" ? <Places data={data} reload={reload} pick={pick} setPick={setPick} picking={picking} setPicking={setPicking} />
-        : tab === "settings" ? <div className="space-y-4"><Settings s={data.settings} onSaved={reload} /><FleetSetup tankers={tankers} drivers={data.drivers} onChange={reload} /><TraccarSetup tankers={tankers} onChange={reload} /><DeviceSetup tankers={tankers} onChange={reload} /></div>
+        : tab === "settings" ? <div className="space-y-4"><Settings s={data.settings} onSaved={reload} /><FleetSetup tankers={tankers} drivers={data.drivers} onChange={reload} />
+          <MaintSetup tankers={tankers} maint={data.maint ?? []} onChange={reload} /><TraccarSetup tankers={tankers} onChange={reload} /><DeviceSetup tankers={tankers} onChange={reload} /></div>
         : <>
+          <DueStrip docs={data.docs_due ?? []} maint={data.maint ?? []} />
+          <PendingExpenses rows={data.pending_expenses ?? []} onChanged={after} />
           <QuickTrips rows={quick.data ?? []} busy={busy} onGo={again} />
           {!shown.length ? <Empty>{show !== "all" ? "Is haalat mein koi tanker nahi." : quick.data?.length ? "Koi trip nahi chal raha. Upar ⚡ se ek click mein, ya ＋ Naya trip." : "Koi trip nahi chal raha. ＋ Naya trip se shuru karein."}</Empty> : (
             <div className="grid gap-3 md:grid-cols-2">
               {shown.map((r: any) => <TripCard key={r.id} r={r} sel={sel === r.id} traccar={hasTraccar(r)} kind={kindOf(r)} dev={tankerOf(r)} places={data.places} busy={busy}
-                onSel={() => setSel(sel === r.id ? null : r.id)} onLink={() => setLink(r)} onAct={(a) => act(r, a)} onRepeat={() => again(r.id)} />)}
+                onSel={() => setSel(sel === r.id ? null : r.id)} onLink={() => setLink(r)} onAct={(a) => act(r, a)} onRepeat={() => again(r.id)} onInfo={() => setInfo(r)} />)}
             </div>)}
           {data.done.length > 0 && <RecentDone rows={data.done} places={data.places} busy={busy} onOpen={openTrip} onRepeat={again} />}
           {data.idle?.length > 0 && <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">😴 Khaali tankers ({data.settings.idleDays}+ din se koi trip nahi): {data.idle.map((x: any) => `${x.number}${x.idle_days != null ? ` (${x.idle_days} din)` : " (kabhi nahi)"}`).join(", ")}</p>}
@@ -119,6 +127,7 @@ export default function TankerTrack() {
         </>}
       {adding && <NewTrip data={data} onClose={() => setAdding(false)} onDone={(r) => { setAdding(false); after(); setTab("live"); if (hasTraccar(r)) toast("ok", `${r.tanker_no}: Traccar app se tracking khud shuru hogi`); setLink(r); }} />}
       {link && <LinkBox trip={link} onClose={() => setLink(null)} />}
+      {info && <InfoModal trip={info} onClose={() => setInfo(null)} onSaved={() => { setInfo(null); reload(); if (sel) route.reload(); }} />}
     </div>
   );
 }
@@ -138,11 +147,14 @@ function RecentDone({ rows, places, busy, onOpen, onRepeat }: { rows: any[]; pla
             <button className="min-w-0 flex-1 text-left" onClick={() => onOpen(r.id)}>
               <b>🚚 {r.tanker_no}</b> <span className="text-slate-600">{r.from_place || "—"} → {r.to_place || "—"}</span>
               <span className="block text-xs text-slate-500">{r.status === "cancelled" ? "Cancel" : `Pohancha${r.arrived_auto ? " (khud)" : ""}`} · {tm(r.arrived_at)} · {num(r.km, 1)} km · {dur(r.started_at ?? r.created_at, r.arrived_at)}
-                {flags.length > 0 && <b className="ml-1 text-rose-700">{flags.map(([k, n]) => `${EV[k]?.split(" ")[0] ?? "⚠️"}×${n}`).join(" ")}</b>}</span>
+                {flags.length > 0 && <b className="ml-1 text-rose-700">{flags.map(([k, n]) => `${EV[k]?.split(" ")[0] ?? "⚠️"}×${n}`).join(" ")}</b>}
+                {r.loss_l != null && r.loss_l > 0 && <b className="ml-1 text-rose-700">⛽ −{num(r.loss_l)} L{r.loss_rs ? ` (${pkrS(r.loss_rs)})` : ""}</b>}
+                {r.seal_mismatch && <b className="ml-1 text-rose-700">🔓 seal</b>}
+                {r.profit_rs != null && <b className={`ml-1 ${r.profit_rs >= 0 ? "text-emerald-700" : "text-rose-700"}`}>💰 {pkrS(r.profit_rs)}</b>}</span>
             </button>
             <div className="flex gap-1.5">
               {r.status === "arrived" && toPump && <Link className="btn-primary !bg-emerald-600 !px-2 !py-1 text-xs"
-                to={`/stock?receive=1&tanker=${encodeURIComponent(r.tanker_no)}${r.litres ? `&litres=${r.litres}` : ""}${r.product ? `&product=${r.product}` : ""}`}>⛽ Receive</Link>}
+                to={`/stock?receive=1&trip=${r.id}&tanker=${encodeURIComponent(r.tanker_no)}${r.loaded_l ?? r.litres ? `&litres=${r.loaded_l ?? r.litres}` : ""}${r.product ? `&product=${r.product}` : ""}`}>⛽ Receive</Link>}
               <button className="btn-secondary !px-2 !py-1 text-xs" disabled={busy} onClick={() => onRepeat(r.id)}>🔁 Dobara</button>
             </div>
           </li>); })}</ul>
@@ -173,7 +185,7 @@ function QuickTrips({ rows: all, busy, onGo }: { rows: any[]; busy: boolean; onG
   );
 }
 
-function TripCard({ r, sel, traccar, kind, dev, places, busy, onSel, onLink, onAct, onRepeat }: { r: any; sel: boolean; traccar: boolean; kind?: "device" | "app" | null; dev?: any; places: any[]; busy: boolean; onSel: () => void; onLink: () => void; onAct: (a: "arrive" | "cancel") => void; onRepeat: () => void }) {
+function TripCard({ r, sel, traccar, kind, dev, places, busy, onSel, onLink, onAct, onRepeat, onInfo }: { r: any; sel: boolean; traccar: boolean; kind?: "device" | "app" | null; dev?: any; places: any[]; busy: boolean; onSel: () => void; onLink: () => void; onAct: (a: "arrive" | "cancel") => void; onRepeat: () => void; onInfo: () => void }) {
   const s = STATE[r.state] ?? STATE.planned;
   const open = r.status === "planned" || r.status === "running";
   const toPump = r.to_place_id && places.find((p) => p.id === r.to_place_id)?.kind === "pump";
@@ -191,7 +203,12 @@ function TripCard({ r, sel, traccar, kind, dev, places, busy, onSel, onLink, onA
       </div>
       <div className="mt-2 text-sm"><b>{r.from_place || "—"}</b> → <b>{r.to_place || "—"}</b><span className="text-slate-500">{r.product ? ` · ${PRODUCTS[r.product] ?? r.product}` : ""}{r.litres ? ` · ${num(r.litres)} L` : ""}{r.client_name ? ` · ${r.client_name}` : ""}</span></div>
       <div className="mt-2 flex flex-wrap gap-1.5">
+        {r.next_drop && <Chip cls="bg-sky-50 text-sky-800">📍 Agla stop: {r.next_drop.name}{r.next_drop.eta_min != null ? ` · ~${mins(r.next_drop.eta_min)}` : ""}</Chip>}
         {r.eta_min != null && <Chip cls="bg-sky-50 text-sky-800">⏱ {r.eta_min === 0 ? "Pohanchne wala" : `~${mins(r.eta_min)}`} · {r.left_km} km baqi</Chip>}
+        {r.usual_min != null && r.started_at && <Chip cls={(Date.now() - Date.parse(r.started_at)) / 60_000 > r.usual_min * 1.3 ? "bg-amber-100 text-amber-800" : undefined}>🕐 aam {mins(r.usual_min)} · abhi {mins((Date.now() - Date.parse(r.started_at)) / 60_000)}</Chip>}
+        {r.seal_no && <Chip>🔒 Seal {r.seal_no}</Chip>}
+        {r.loaded_l != null && <Chip>📦 {num(r.loaded_l)} L</Chip>}
+        {r.exp_pending > 0 && <Chip cls="bg-amber-100 text-amber-800">🧾 {r.exp_pending} kharcha manzoori</Chip>}
         {r.at_place && <Chip cls="bg-violet-50 text-violet-800">{KIND[r.at_place.kind]?.split(" ")[0]} {r.at_place.name} par</Chip>}
         {unknownStop && <Chip cls="bg-rose-100 text-rose-700">⚠️ Anjaan jagah ruka</Chip>}
         {kind === "device" ? <Chip cls="bg-indigo-100 text-indigo-800">🛰 GPS device</Chip> : traccar && <Chip cls="bg-violet-100 text-violet-800">📱 Traccar</Chip>}
@@ -212,6 +229,7 @@ function TripCard({ r, sel, traccar, kind, dev, places, busy, onSel, onLink, onA
         {notStarted ? <button className={`${traccar ? "btn-secondary" : "btn-primary"} !py-1.5 text-sm`} onClick={onLink}>{traccar ? "🔗 Links" : "📤 Driver ko link bhejein"}</button>
           : <button className="btn-secondary !py-1.5 text-sm" onClick={onSel}>🗺 {sel ? "Rasta band" : "Rasta / replay"}</button>}
         {!notStarted && open && <button className="btn-secondary !py-1.5 text-sm" onClick={onLink}>🔗 Links</button>}
+        <button className="btn-secondary !px-2.5 !py-1.5 text-sm" title="Seal, challan, kiraya" onClick={onInfo}>📝</button>
         {r.last_lat != null && <a className="btn-secondary !px-2.5 !py-1.5 text-sm" title="Google Maps" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${r.last_lat},${r.last_lng}`}>📍</a>}
         {open && <span className="ml-auto flex gap-2">
           <button className="btn-secondary !py-1.5 text-sm" disabled={busy} onClick={() => onAct("arrive")}>✅ Pohanch gaya</button>
@@ -219,14 +237,14 @@ function TripCard({ r, sel, traccar, kind, dev, places, busy, onSel, onLink, onA
         </span>}
         {!open && <button className="btn-secondary !py-1.5 text-sm" disabled={busy} onClick={onRepeat}>🔁 Dobara</button>}
         {r.status === "arrived" && toPump && <Link className="btn-primary !bg-emerald-600 !py-1.5 text-sm"
-          to={`/stock?receive=1&tanker=${encodeURIComponent(r.tanker_no)}${r.litres ? `&litres=${r.litres}` : ""}${r.product ? `&product=${r.product}` : ""}`}>⛽ Tanker receive karein</Link>}
+          to={`/stock?receive=1&trip=${r.id}&tanker=${encodeURIComponent(r.tanker_no)}${r.loaded_l ?? r.litres ? `&litres=${r.loaded_l ?? r.litres}` : ""}${r.product ? `&product=${r.product}` : ""}`}>⛽ Tanker receive karein</Link>}
       </div>
     </div>
   );
 }
 
 /** The chosen trip: replay slider, stops (unknown ones in red), places visited, events. */
-function RoutePanel({ r, cursor, setCursor, onClose }: { r: any; cursor: number | null; setCursor: (n: number | null) => void; onClose: () => void }) {
+function RoutePanel({ r, cursor, setCursor, onClose, onChanged }: { r: any; cursor: number | null; setCursor: (n: number | null) => void; onClose: () => void; onChanged: () => void }) {
   const pts: any[] = r.points ?? [];
   const [play, setPlay] = useState(false);
   const timer = useRef<number | null>(null);
@@ -256,8 +274,9 @@ function RoutePanel({ r, cursor, setCursor, onClose }: { r: any; cursor: number 
             <li key={v.id}>{KIND[v.place_kind]?.split(" ")[0]} {v.place_name}: {hm(v.in_at)} → {v.out_at ? hm(v.out_at) : "abhi"} <span className="text-slate-500">({dur(v.in_at, v.out_at ?? new Date().toISOString())})</span></li>))}</ul> : <p className="text-sm text-slate-400">Koi saved jagah nahi aayi</p>}</div>
         <div><div className="mb-1 text-xs font-semibold text-slate-500">EVENTS</div>
           {r.events.length ? <ul className="space-y-1 text-sm">{r.events.map((e: any, i: number) => (
-            <li key={i}>{EV[e.kind] ?? e.kind} · {hm(e.at)}{e.value != null ? ` · ${Math.round(e.value)}${e.kind === "overspeed" || e.kind === "night" ? " km/h" : e.kind === "low_battery" ? "%" : " min"}` : ""}</li>))}</ul> : <p className="text-sm text-slate-400">Sab theek</p>}</div>
+            <li key={i}>{EV[e.kind] ?? e.kind} · {hm(e.at)}{e.value != null ? ` · ${e.kind === "off_route" ? e.value : Math.round(e.value)}${e.kind === "overspeed" || e.kind === "night" ? " km/h" : e.kind === "low_battery" ? "%" : e.kind === "off_route" ? " km door" : " min"}` : ""}{e.note ? ` · ${e.note}` : ""}</li>))}</ul> : <p className="text-sm text-slate-400">Sab theek</p>}</div>
       </div>
+      <MoneyPanel r={r} onChanged={onChanged} />
     </div>
   );
 }
@@ -330,7 +349,17 @@ function Settings({ s, onSaved }: { s: any; onSaved: () => void }) {
         {F("lowBattery", "Battery kam (%)")}
         {F("idleDays", "Khaali tanker (din)")}
         {F("keepDays", "Location points rakhein (din)", "Is se purane points saaf; khulasa rehta hai")}
+        {F("offRouteKm", "Raste se hatna (km)", "Aam raste se itna door = alert")}
+        {F("lateFactor", "Der (% zyada)", "Aam waqt se itna % zyada = alert")}
+        {F("idleMin", "Engine chalte khara (min)", "GPS device: itni der = alert")}
+        {F("docsDays", "Kaghaz yaad-dehani (din pehle)")}
+        {F("kmpl", "Diesel average (km / litre)", "Trip ki laagat ke liye")}
+        {F("bhatta", "Driver bhatta (Rs / trip)", "Laagat mein judta hai")}
       </div>
+      <label className="flex items-start gap-2 rounded-lg bg-sky-50 p-3 text-sm">
+        <input type="checkbox" className="mt-1" checked={f.summary === "1"} onChange={(e) => setF({ ...f, summary: e.target.checked ? "1" : "0" })} />
+        <span><b>📲 Shaam ka WhatsApp khulasa malik ko</b> — roz raat 8:40 ke qareeb: aaj ke trips, km, alerts, challan se kami, manzoori baqi kharche. Sirf us din jab koi tanker chala ho.</span>
+      </label>
       <label className="flex items-start gap-2 rounded-lg bg-violet-50 p-3 text-sm">
         <input type="checkbox" className="mt-1" checked={f.autoTrip === "1"} onChange={(e) => setF({ ...f, autoTrip: e.target.checked ? "1" : "0" })} />
         <span><b>🤖 Khud trip (Traccar tankers)</b> — tanker kisi save ki hui jagah (depot / pump) se nikle aur koi trip na chal raha ho, to us jagah se uska <b>aksar wala trip</b> khud shuru ho jaye; aap ko notification aayegi. Ghalat ho to Cancel kar dein.
@@ -402,7 +431,7 @@ function History({ data, onOpen, onRepeat, busy }: { data: any; onOpen: (id: num
         <div key={l} className="rounded-xl border border-slate-200 bg-white px-3 py-2"><div className="text-xs text-slate-500">{l}</div><div className={`text-lg font-bold tabular-nums ${(l === "Anjaan stops" || l === "Over-speed" || l === "Raat ko") && Number(v) > 0 ? "text-rose-700" : ""}`}>{v}</div></div>))}</div>}
       <div className="card overflow-x-auto">
         {!h ? <Loading /> : !h.rows.length ? <p className="p-6 text-center text-sm text-slate-500">Is filter mein koi trip nahi.</p> : <table className="w-full text-sm">
-          <thead><tr>{["Shuru", "Tanker / driver", "Kahan se → tak", "Status", "Km", "Waqt", "Depot", "Alerts", ""].map((c) => <th key={c} className="th">{c}</th>)}</tr></thead>
+          <thead><tr>{["Shuru", "Tanker / driver", "Kahan se → tak", "Status", "Km", "Waqt", "Depot", "Alerts", "Kami / munafa", ""].map((c) => <th key={c} className="th">{c}</th>)}</tr></thead>
           <tbody>{h.rows.map((r: any) => (
             <tr key={r.id} className="cursor-pointer hover:bg-slate-50" onClick={() => onOpen(r.id)}>
               <td className="td whitespace-nowrap text-xs">{tm(r.began)}</td>
@@ -412,7 +441,8 @@ function History({ data, onOpen, onRepeat, busy }: { data: any; onOpen: (id: num
               <td className="td text-right tabular-nums">{num(r.km, 1)}</td>
               <td className="td whitespace-nowrap text-xs">{mins(r.minutes)}<div className="text-slate-500">ruka {mins(r.stop_min)}</div></td>
               <td className="td text-xs">{r.depot_min ? mins(r.depot_min) : "—"}</td>
-              <td className="td text-xs">{[r.unknown_stops ? `⏸×${r.unknown_stops}` : "", r.overspeed ? `🏎×${r.overspeed}` : "", r.night ? `🌙×${r.night}` : "", r.low_battery ? "🔋" : ""].filter(Boolean).join(" ") || <span className="text-emerald-700">✓</span>}</td>
+              <td className="td text-xs">{[r.unknown_stops ? `⏸×${r.unknown_stops}` : "", r.overspeed ? `🏎×${r.overspeed}` : "", r.night ? `🌙×${r.night}` : "", r.low_battery ? "🔋" : "", r.seal_mismatch ? "🔓" : ""].filter(Boolean).join(" ") || <span className="text-emerald-700">✓</span>}</td>
+              <td className="td whitespace-nowrap text-xs">{r.loss_l != null && r.loss_l > 0 ? <div className="font-semibold text-rose-700">⛽ −{num(r.loss_l)} L</div> : null}{r.profit_rs != null ? <div className={r.profit_rs >= 0 ? "text-emerald-700" : "text-rose-700"}>💰 {pkrS(r.profit_rs)}</div> : r.cost_rs ? <div className="text-slate-500">laagat {pkrS(r.cost_rs)}</div> : "—"}</td>
               <td className="td whitespace-nowrap text-xs">{r.points ? <span className="text-brand-700 underline">Rasta →</span> : <span className="text-slate-400">{Number(r.km) > 0 ? "rasta mit gaya" : "—"}</span>}
                 {r.status !== "running" && r.status !== "planned" && <button type="button" disabled={busy} title="Yahi trip dobara" className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700 hover:bg-slate-200"
                   onClick={(e) => { e.stopPropagation(); onRepeat(r.id); }}>🔁 Dobara</button>}</td>
@@ -444,15 +474,20 @@ function History({ data, onOpen, onRepeat, busy }: { data: any; onOpen: (id: num
 }
 
 /** Report: per tanker, driver scorecard, day by day, idle tankers. */
-function Report() {
+function Report({ places, onChange }: { places: any[]; onChange: () => void }) {
   const [from, setFrom] = useState(daysAgo(29)), [to, setTo] = useState(pkToday());
   const { data } = useApi<any>(`/tanker-report?from=${from}&to=${to}`);
   const Table = ({ rows, first, extra }: { rows: any[]; first: string; extra?: (r: any) => React.ReactNode }) => (
     <div className="overflow-x-auto"><table className="w-full text-sm">
-      <thead><tr><th className="th">{first}</th><th className="th text-right">Trips</th><th className="th text-right">Km</th><th className="th text-right">Chala</th><th className="th text-right">Ruka</th><th className="th text-right">Avg km/h</th><th className="th text-right">Tez tareen</th><th className="th text-right">🏎</th><th className="th text-right">🌙</th><th className="th text-right">⏸ anjaan</th>{extra && <th className="th text-right">Score</th>}</tr></thead>
+      <thead><tr><th className="th">{first}</th><th className="th text-right">Trips</th><th className="th text-right">Km</th><th className="th text-right">Chala</th><th className="th text-right">Ruka</th><th className="th text-right">Avg km/h</th><th className="th text-right">Tez tareen</th><th className="th text-right">🏎</th><th className="th text-right">🌙</th><th className="th text-right">⏸ anjaan</th><th className="th text-right">↪️</th><th className="th text-right">⛽ Kami</th><th className="th text-right">Laagat</th><th className="th text-right">Munafa</th>{extra && <th className="th text-right">Score</th>}</tr></thead>
       <tbody>{rows.map((r: any) => (<tr key={r.name ?? r.day}><td className="td font-semibold">{r.day ?? r.name}</td><td className="td text-right">{r.trips}</td><td className="td text-right">{num(r.km, 1)}</td>
         <td className="td text-right">{mins(r.drive_min)}</td><td className="td text-right">{mins(r.stop_min)}</td><td className="td text-right">{r.avg_kmh ?? "—"}</td><td className="td text-right">{r.max_speed || "—"}</td>
-        <td className={`td text-right ${r.overspeed ? "font-semibold text-rose-700" : ""}`}>{r.overspeed}</td><td className={`td text-right ${r.night ? "font-semibold text-rose-700" : ""}`}>{r.night}</td><td className={`td text-right ${r.unknown_stops ? "font-semibold text-rose-700" : ""}`}>{r.unknown_stops}</td>{extra && <td className="td text-right">{extra(r)}</td>}</tr>))}</tbody>
+        <td className={`td text-right ${r.overspeed ? "font-semibold text-rose-700" : ""}`}>{r.overspeed}</td><td className={`td text-right ${r.night ? "font-semibold text-rose-700" : ""}`}>{r.night}</td><td className={`td text-right ${r.unknown_stops ? "font-semibold text-rose-700" : ""}`}>{r.unknown_stops}</td>
+        <td className={`td text-right ${r.off_route ? "font-semibold text-rose-700" : ""}`}>{r.off_route ?? 0}</td>
+        <td className={`td whitespace-nowrap text-right ${r.loss_l > 0 ? "font-semibold text-rose-700" : ""}`}>{r.loss_l ? <>{num(r.loss_l)} L{r.loss_rs ? <div className="text-[11px]">{pkrS(r.loss_rs)}</div> : null}</> : "—"}</td>
+        <td className="td whitespace-nowrap text-right">{r.cost_rs ? pkrS(r.cost_rs) : "—"}</td>
+        <td className={`td whitespace-nowrap text-right ${r.fare_rs ? (r.profit_rs >= 0 ? "text-emerald-700" : "text-rose-700") : ""}`}>{r.fare_rs ? pkrS(r.profit_rs) : "—"}</td>
+        {extra && <td className="td text-right">{extra(r)}</td>}</tr>))}</tbody>
     </table></div>);
   return (
     <div className="space-y-4">
@@ -460,9 +495,10 @@ function Report() {
         {data && <span className="pb-2 text-sm text-slate-600">Kul: <b>{data.totals.trips ?? 0}</b> trips · <b>{num(data.totals.km ?? 0, 1)}</b> km</span>}</div>
       {!data ? <Loading /> : <>
         <div className="card p-4"><h3 className="mb-2 font-semibold">🚚 Tanker report</h3>{data.tankers.length ? <Table rows={data.tankers} first="Tanker" /> : <p className="text-sm text-slate-500">Is muddat mein koi trip nahi.</p>}</div>
-        <div className="card p-4"><h3 className="mb-2 font-semibold">👤 Driver scorecard</h3><p className="mb-2 text-xs text-slate-500">Score 100 se shuru: har over-speed −5, raat ko chalna −5, anjaan stop −10.</p>
+        <div className="card p-4"><h3 className="mb-2 font-semibold">👤 Driver scorecard</h3><p className="mb-2 text-xs text-slate-500">Score 100 se shuru: har over-speed −5, raat ko chalna −5, raste se hatna −5, anjaan stop −10.</p>
           {data.drivers.length ? <Table rows={data.drivers} first="Driver" extra={(r) => <b className={r.score >= 80 ? "text-emerald-700" : r.score >= 60 ? "text-amber-700" : "text-rose-700"}>{r.score}</b>} /> : <p className="text-sm text-slate-500">—</p>}</div>
         <div className="card p-4"><h3 className="mb-2 font-semibold">📅 Din ba din</h3>{data.days.length ? <Table rows={data.days} first="Din" /> : <p className="text-sm text-slate-500">—</p>}</div>
+        <Hotspots places={places} onChange={onChange} />
         <div className="card p-4"><h3 className="mb-2 font-semibold">😴 Khaali tankers</h3>{data.idle.length ? <ul className="text-sm">{data.idle.map((x: any) => <li key={x.id}><b>{x.number}</b> — {x.idle_days != null ? `${x.idle_days} din se koi trip nahi` : "kabhi trip nahi"}</li>)}</ul> : <p className="text-sm text-slate-500">Sab tankers kaam par hain.</p>}</div>
       </>}
     </div>
@@ -470,7 +506,8 @@ function Report() {
 }
 
 function NewTrip({ data, onClose, onDone }: { data: any; onClose: () => void; onDone: (r: any) => void }) {
-  const [f, setF] = useState({ tanker_id: "", tanker_no: "", driver_id: "", driver_name: "", driver_phone: "", from_place_id: "", from_place: "", to_place_id: "", to_place: "", client_name: "", client_phone: "", product: "", litres: "", note: "" });
+  const [f, setF] = useState({ tanker_id: "", tanker_no: "", driver_id: "", driver_name: "", driver_phone: "", from_place_id: "", from_place: "", to_place_id: "", to_place: "", client_name: "", client_phone: "", product: "", litres: "", note: "", fare: "" });
+  const [drops, setDrops] = useState<Drop[]>([]);
   const { run, busy } = useAction();
   const pickTanker = (id: string) => {
     const tk = data.tankers.find((x: any) => String(x.id) === id);
@@ -485,7 +522,8 @@ function NewTrip({ data, onClose, onDone }: { data: any; onClose: () => void; on
       from_place_id: f.from_place_id ? Number(f.from_place_id) : null, from_place: f.from_place_id ? null : f.from_place || null,
       to_place_id: f.to_place_id ? Number(f.to_place_id) : null, to_place: f.to_place_id ? null : f.to_place || null,
       client_name: f.client_name || null, client_phone: f.client_phone || null,
-      product: f.product || null, litres: Number(f.litres) > 0 ? Number(f.litres) : null, note: f.note || null } }), "Trip ban gaya");
+      product: f.product || null, litres: Number(f.litres) > 0 ? Number(f.litres) : null, note: f.note || null,
+      fare: Number(f.fare) > 0 ? Number(f.fare) : null, drops: dropsBody(drops) } }), "Trip ban gaya");
     if (r) onDone(r);
   };
   const placeSel = (k: "from" | "to") => (
@@ -510,7 +548,11 @@ function NewTrip({ data, onClose, onDone }: { data: any; onClose: () => void; on
           <Field label="Client ka phone (optional)"><input className="input" inputMode="tel" value={f.client_phone} onChange={(e) => setF({ ...f, client_phone: e.target.value })} placeholder="03xx xxxxxxx" /></Field>
         </div>
         <p className="text-xs text-slate-500">"Kahan tak" saved jagah ho to ETA dikhta hai aur daire mein aate hi trip <b>khud</b> band hota hai. Client ka phone ho to us ko live link aur "{data.settings.etaNotify} min mein pohanch raha hai" WhatsApp jata hai.</p>
-        <Field label="Note (optional)"><input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Kiraya Rs (optional — munafa ke liye)"><input className="input" type="number" min={0} value={f.fare} onChange={(e) => setF({ ...f, fare: e.target.value })} /></Field>
+          <Field label="Note (optional)"><input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
+        </div>
+        <DropsEditor value={drops} onChange={setDrops} places={data.places} />
         <div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>Trip banayein → links</button></div>
       </form>
     </Modal>
@@ -665,6 +707,7 @@ function FleetSetup({ tankers, drivers, onChange }: { tankers: any[]; drivers: a
   const { run, busy } = useAction();
   const [t, setT] = useState({ number: "", capacity_l: "", driver_id: "" });
   const [d, setD] = useState({ name: "", phone: "" });
+  const [openT, setOpenT] = useState<number | null>(null);
   const addTanker = async (e: React.FormEvent) => { e.preventDefault();
     if (await run(() => api("/tanker-fleet/tankers", { body: { number: t.number, capacity_l: Number(t.capacity_l) > 0 ? Number(t.capacity_l) : null, driver_id: t.driver_id ? Number(t.driver_id) : null } }), "Tanker add ho gaya")) { setT({ number: "", capacity_l: "", driver_id: "" }); onChange(); } };
   const addDriver = async (e: React.FormEvent) => { e.preventDefault();
@@ -682,10 +725,18 @@ function FleetSetup({ tankers, drivers, onChange }: { tankers: any[]; drivers: a
             <li key={x.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
               <b className="min-w-[6rem]">🚚 {x.number}</b>
               <span className="text-xs text-slate-500">{x.capacity_l ? `${num(x.capacity_l)} L` : ""}</span>
+              <button type="button" className="text-xs text-brand-700 underline" onClick={() => setOpenT(openT === x.id ? null : x.id)}>📄 kaghaz{[x.fitness_expiry, x.permit_expiry, x.insurance_expiry].some((d) => d && daysLeft(d) <= 15) ? " ⚠️" : ""}</button>
               <select className="input ml-auto !w-auto !py-1 text-xs" aria-label={`${x.number} driver`} value={x.driver_id ?? ""} disabled={busy}
                 onChange={(e) => patchT(x.id, { driver_id: e.target.value ? Number(e.target.value) : null }, "Driver badal gaya")}>
                 <option value="">— driver nahi —</option>{drivers.map((y: any) => <option key={y.id} value={y.id}>{y.name}</option>)}</select>
               <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${x.number} list se hatayein? (Purane trips mehfooz rahenge)`)) patchT(x.id, { active: false }, "Tanker hata diya"); }}>hatayein</button>
+              {openT === x.id && <div className="grid w-full gap-2 rounded-lg bg-slate-50 p-2 sm:grid-cols-4">
+                {([["fitness_expiry", "Fitness khatam"], ["permit_expiry", "Route permit khatam"], ["insurance_expiry", "Insurance khatam"]] as const).map(([k, l]) => (
+                  <Field key={k} label={l}><input className="input !py-1 text-xs" type="date" defaultValue={x[k] ?? ""} onBlur={(e) => { if ((e.target.value || null) !== (x[k] ?? null)) patchT(x.id, { [k]: e.target.value || null }, "Save"); }} />
+                    {x[k] && <span className={`text-[11px] ${daysLeft(x[k]) < 0 ? "font-semibold text-rose-700" : daysLeft(x[k]) <= 15 ? "text-amber-700" : "text-slate-500"}`}>{daysLeft(x[k]) < 0 ? "khatam ho chuka" : `${daysLeft(x[k])} din baqi`}</span>}</Field>))}
+                <Field label="Diesel average (km/L)"><input className="input !py-1 text-xs" type="number" step="0.1" min={0.5} defaultValue={x.kmpl ?? ""} placeholder="setting wala" onBlur={(e) => { const v = e.target.value ? Number(e.target.value) : null; if (v !== (x.kmpl ?? null)) patchT(x.id, { kmpl: v }, "Save"); }} /></Field>
+                <p className="text-[11px] text-slate-500 sm:col-span-4">Khatam hone se pehle subah alert aata hai. Kul track: {num(x.km_total ?? 0)} km.</p>
+              </div>}
             </li>))}</ul> : <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Abhi koi tanker nahi.</p>}
           <form onSubmit={addTanker} className="mt-2 flex flex-wrap items-end gap-2">
             <Field label="Tanker number"><input className="input !w-32 uppercase" required minLength={2} value={t.number} onChange={(e) => setT({ ...t, number: e.target.value })} placeholder="TLR-5820" /></Field>
@@ -700,6 +751,8 @@ function FleetSetup({ tankers, drivers, onChange }: { tankers: any[]; drivers: a
             <li key={y.id} className="flex items-center gap-2 px-3 py-2 text-sm">
               <b className="flex-1">👤 {y.name}</b>
               {y.phone ? <a className="text-xs text-slate-600 underline" href={`tel:${y.phone}`}>{y.phone}</a> : <span className="text-xs text-slate-400">phone nahi</span>}
+              <label className="flex items-center gap-1 text-[11px] text-slate-500">License<input className={`input !w-32 !py-0.5 text-xs ${y.licence_expiry && daysLeft(y.licence_expiry) <= 15 ? "!border-rose-400" : ""}`} type="date" aria-label={`${y.name} license`} defaultValue={y.licence_expiry ?? ""}
+                onBlur={(e) => { if ((e.target.value || null) !== (y.licence_expiry ?? null)) patchD(y.id, { licence_expiry: e.target.value || null }, "Save"); }} /></label>
               <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${y.name} ko list se hatayein?`)) patchD(y.id, { active: false }, "Driver hata diya"); }}>hatayein</button>
             </li>))}</ul> : <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Abhi koi driver nahi.</p>}
           <form onSubmit={addDriver} className="mt-2 flex flex-wrap items-end gap-2">

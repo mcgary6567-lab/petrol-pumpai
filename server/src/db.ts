@@ -538,6 +538,33 @@ export function migrate() {
   addColumn("tankers", "ignition", "INTEGER"); // 1 on / 0 off / null unknown
   addColumn("tankers", "power", "INTEGER"); // external (vehicle) power: 1 connected / 0 cut / null unknown
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tankers_imei ON tankers(device_imei)");
+  // tanker tracking, more (all additive):
+  //  - depot loading: the seal number, the litres on the challan and its photo (checked when the tanker is received)
+  //  - what was delivered (litres, the linked pump delivery) → the trip's loss in litres and rupees; the fare (kiraya)
+  //  - one-time flags for the "late" and "off route" alerts
+  for (const [c, ty] of [["seal_no", "TEXT"], ["loaded_l", "REAL"], ["challan_photo_id", "INTEGER"], ["loaded_at", "TEXT"], ["delivered_l", "REAL"], ["delivery_id", "INTEGER"],
+    ["fare", "REAL"], ["late_notified", "INTEGER NOT NULL DEFAULT 0"], ["off_route_at", "TEXT"]] as const) addColumn("tanker_trips", c, ty);
+  // a tanker's papers (expiry dates) and its own diesel average (km per litre)
+  for (const [c, ty] of [["fitness_expiry", "TEXT"], ["permit_expiry", "TEXT"], ["insurance_expiry", "TEXT"], ["kmpl", "REAL"]] as const) addColumn("tankers", c, ty);
+  // a pump delivery received from a tracked trip, and the seal number seen at the pump
+  addColumn("deliveries", "trip_id", "INTEGER");
+  addColumn("deliveries", "seal_no", "TEXT");
+  // service items by km (oil change every 5,000 km …), counted from the km the tanker was tracked
+  db.exec(`CREATE TABLE IF NOT EXISTS tanker_maint (
+    id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, tanker_id INTEGER NOT NULL, item TEXT NOT NULL, every_km REAL NOT NULL,
+    done_km REAL NOT NULL DEFAULT 0, done_at TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`);
+  // road expenses on a trip (toll, food, parking, repair) — sent by the driver from his link with a photo, approved by the manager
+  db.exec(`CREATE TABLE IF NOT EXISTS tanker_expenses (
+    id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, trip_id INTEGER NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL, note TEXT, photo_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending', by_driver INTEGER NOT NULL DEFAULT 0, expense_id INTEGER, decided_by TEXT, decided_at TEXT, created_at TEXT NOT NULL)`);
+  // stops on the way (multi-drop): a client / place, the litres to drop there, when the tanker got there and what was dropped
+  db.exec(`CREATE TABLE IF NOT EXISTS tanker_drops (
+    id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, trip_id INTEGER NOT NULL, seq INTEGER NOT NULL, place_id INTEGER, place_name TEXT, lat REAL, lng REAL,
+    radius_m REAL, client_name TEXT, client_phone TEXT, litres REAL, delivered_l REAL, arrived_at TEXT, done_at TEXT)`);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_exp_trip ON tanker_expenses(trip_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_drops_trip ON tanker_drops(trip_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_maint_tanker ON tanker_maint(tanker_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_stops_tenant ON tanker_stops(tenant_id, from_at)");
   db.exec(`CREATE TABLE IF NOT EXISTS drivers (
     id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT, cnic TEXT, licence_no TEXT,
     licence_expiry TEXT, address TEXT, notes TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`);

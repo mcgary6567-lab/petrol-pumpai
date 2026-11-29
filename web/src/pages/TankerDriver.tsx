@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../lib/api";
+import { EXP_KIND, photoToDataUrl } from "../components/TankerPro";
 
 type Pt = { lat: number; lng: number; acc: number | null; speed: number | null; at: string };
 const SEND_EVERY_MS = 60_000;
@@ -96,6 +97,7 @@ export default function TankerDriver() {
         <>
           <button onClick={begin} disabled={busy} className="mt-6 w-full rounded-2xl bg-emerald-600 py-6 text-2xl font-extrabold text-white shadow-lg active:scale-95 disabled:opacity-60">▶ Trip shuru · <Ur>ٹرپ شروع</Ur></button>
           <p className="mt-3 text-sm text-slate-600">Dabane par phone location ki ijazat maangega — <b>Allow</b> karein.</p>
+          <Loading token={token} trip={trip} onDone={setTrip} />
         </>
       ) : (
         <>
@@ -105,7 +107,10 @@ export default function TankerDriver() {
           </div>
           {(!on || geoErr) && <button onClick={start} className="mt-3 w-full rounded-2xl bg-slate-900 py-4 text-lg font-bold text-white">📍 Location chalu karein</button>}
           <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">⚠️ Safar mein yeh page <b>khula</b> rakhein aur phone ka net / GPS on rakhein. <Ur>یہ صفحہ بند نہ کریں</Ur></p>
+          <Drops token={token} trip={trip} onDone={setTrip} />
           <button onClick={arrive} disabled={busy} className="mt-6 w-full rounded-2xl bg-sky-700 py-5 text-2xl font-extrabold text-white shadow-lg active:scale-95 disabled:opacity-60">✅ Pohanch gaya · <Ur>پہنچ گیا</Ur></button>
+          <Loading token={token} trip={trip} onDone={setTrip} />
+          <Expenses token={token} trip={trip} onDone={setTrip} />
         </>
       )}
       {err && <p className="mt-3 text-sm text-rose-700">{err}</p>}
@@ -116,3 +121,105 @@ export default function TankerDriver() {
 const Shell = ({ children }: { children: React.ReactNode }) => (
   <div className="min-h-screen bg-slate-100 p-4"><div className="mx-auto max-w-md rounded-2xl bg-white p-6 text-center shadow">{children}</div></div>
 );
+
+/** a photo from the phone's camera, made small */
+function Snap({ value, onChange, label }: { value: string | null; onChange: (v: string | null) => void; label: string }) {
+  const [err, setErr] = useState("");
+  return (
+    <div className="flex items-center gap-2">
+      <label className="flex-1 cursor-pointer rounded-xl border-2 border-dashed border-slate-300 py-3 text-center font-semibold text-slate-700 active:bg-slate-50">{value ? "📷 Dobara lein" : label}
+        <input type="file" accept="image/*" capture="environment" className="hidden" onChange={async (e) => {
+          const f = e.target.files?.[0]; e.target.value = "";
+          if (f) try { onChange(await photoToDataUrl(f)); setErr(""); } catch (x: any) { setErr(x.message); }
+        }} /></label>
+      {value && <img src={value} alt="" className="h-14 w-14 rounded-lg object-cover" />}
+      {err && <span className="text-xs text-rose-700">{err}</span>}
+    </div>
+  );
+}
+const Box = ({ title, children }: { title: React.ReactNode; children: React.ReactNode }) => <div className="mt-5 rounded-2xl border border-slate-200 p-4 text-left"><div className="mb-2 text-lg font-bold">{title}</div>{children}</div>;
+
+/** depot loading: seal number, litres on the challan, photo of the challan */
+function Loading({ token, trip, onDone }: { token: string; trip: any; onDone: (t: any) => void }) {
+  const done = Boolean(trip.seal_no || trip.loaded_l || trip.has_challan);
+  const [edit, setEdit] = useState(false);
+  const [f, setF] = useState({ seal_no: trip.seal_no ?? "", loaded_l: trip.loaded_l ?? "" });
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [err, setErr] = useState("");
+  if (done && !edit) return (
+    <Box title="📦 Loading · لوڈنگ">
+      <div className="text-sm">{trip.seal_no && <>🔒 Seal: <b>{trip.seal_no}</b> · </>}{trip.loaded_l ? <><b>{Number(trip.loaded_l).toLocaleString()} L</b> · </> : null}{trip.has_challan ? "challan ✓" : "challan ki photo nahi"}</div>
+      <button className="mt-2 text-sm text-sky-700 underline" onClick={() => setEdit(true)}>badlein</button>
+    </Box>);
+  const save = async () => {
+    setBusy(true); setErr("");
+    try { onDone(await api(`/track/${token}/loading`, { body: { seal_no: f.seal_no.trim() || null, loaded_l: Number(f.loaded_l) > 0 ? Number(f.loaded_l) : null, ...(photo ? { photo } : {}) } })); setEdit(false); setPhoto(null); }
+    catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <Box title={<>📦 Depot se loading · <Ur>لوڈنگ</Ur></>}>
+      <p className="mb-2 text-sm text-slate-600">Tanker bharne ke baad: seal ka number, challan par litre, aur challan ki photo.</p>
+      <input className="input mb-2 text-lg" placeholder="Seal number" value={f.seal_no} onChange={(e) => setF({ ...f, seal_no: e.target.value })} />
+      <input className="input mb-2 text-lg" type="number" inputMode="numeric" placeholder="Challan par litre" value={f.loaded_l} onChange={(e) => setF({ ...f, loaded_l: e.target.value })} />
+      <Snap value={photo} onChange={setPhoto} label="📷 Challan ki photo" />
+      <button onClick={save} disabled={busy || (!f.seal_no.trim() && !(Number(f.loaded_l) > 0) && !photo)} className="mt-3 w-full rounded-xl bg-slate-900 py-3 text-lg font-bold text-white disabled:opacity-50">Bhejein · <Ur>بھیجیں</Ur></button>
+      {err && <p className="mt-2 text-sm text-rose-700">{err}</p>}
+    </Box>
+  );
+}
+
+/** stops on the way: mark each one done with the litres dropped */
+function Drops({ token, trip, onDone }: { token: string; trip: any; onDone: (t: any) => void }) {
+  const [l, setL] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState(false), [err, setErr] = useState("");
+  if (!trip.drops?.length) return null;
+  const done = async (d: any) => {
+    setBusy(true); setErr("");
+    try { onDone(await api(`/track/${token}/drop/${d.id}`, { body: { delivered_l: Number(l[d.id] ?? d.litres) > 0 ? Number(l[d.id] ?? d.litres) : null } })); }
+    catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <Box title={<>📍 Raste ke stops · <Ur>اسٹاپ</Ur></>}>
+      <ul className="space-y-3">{trip.drops.map((d: any) => (
+        <li key={d.id} className={`rounded-xl p-3 ${d.done_at ? "bg-emerald-50" : "bg-slate-50"}`}>
+          <div className="font-bold">{d.seq}. {d.place_name ?? d.client_name}{d.client_name && d.place_name ? <span className="font-normal text-slate-600"> · {d.client_name}</span> : null}</div>
+          {d.litres ? <div className="text-sm text-slate-600">Utarne hain: <b>{Number(d.litres).toLocaleString()} L</b></div> : null}
+          {d.done_at ? <div className="mt-1 font-semibold text-emerald-700">✅ Utar diya{d.delivered_l != null ? ` — ${Number(d.delivered_l).toLocaleString()} L` : ""}</div> : (
+            <div className="mt-2 flex gap-2">
+              <input className="input flex-1 text-lg" type="number" inputMode="numeric" placeholder="Kitne litre utre" value={l[d.id] ?? ""} onChange={(e) => setL({ ...l, [d.id]: e.target.value })} />
+              <button onClick={() => done(d)} disabled={busy} className="rounded-xl bg-emerald-600 px-4 font-bold text-white disabled:opacity-50">✅ Utara</button>
+            </div>)}
+        </li>))}</ul>
+      {err && <p className="mt-2 text-sm text-rose-700">{err}</p>}
+    </Box>
+  );
+}
+
+/** road expenses (toll, food …) with a photo of the slip — the manager approves them */
+function Expenses({ token, trip, onDone }: { token: string; trip: any; onDone: (t: any) => void }) {
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ kind: "toll", amount: "", note: "" });
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [err, setErr] = useState("");
+  const list: any[] = trip.expenses ?? [];
+  const save = async () => {
+    setBusy(true); setErr("");
+    try { onDone(await api(`/track/${token}/expense`, { body: { kind: f.kind, amount: Number(f.amount), note: f.note.trim() || null, ...(photo ? { photo } : {}) } })); setF({ kind: "toll", amount: "", note: "" }); setPhoto(null); setOpen(false); }
+    catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <Box title={<>🧾 Raste ka kharcha · <Ur>خرچہ</Ur></>}>
+      {list.length > 0 && <ul className="mb-2 space-y-1 text-sm">{list.map((e) => (
+        <li key={e.id} className="flex justify-between gap-2"><span>{EXP_KIND[e.kind] ?? e.kind}{e.note ? ` · ${e.note}` : ""}</span>
+          <span className="whitespace-nowrap font-semibold">Rs {Math.round(e.amount).toLocaleString()} <span className={`text-xs ${e.status === "approved" ? "text-emerald-700" : e.status === "rejected" ? "text-rose-700" : "text-amber-700"}`}>{e.status === "approved" ? "✓ manzoor" : e.status === "rejected" ? "✕ rad" : "⏳ intezaar"}</span></span></li>))}</ul>}
+      {!open ? <button onClick={() => setOpen(true)} className="w-full rounded-xl border-2 border-slate-300 py-3 font-bold text-slate-700">＋ Kharcha likhein (toll, khana…)</button> : <>
+        <select className="input mb-2 text-lg" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{Object.entries(EXP_KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <input className="input mb-2 text-lg" type="number" inputMode="numeric" placeholder="Raqam (Rs)" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+        <input className="input mb-2" placeholder="Note (optional)" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+        <Snap value={photo} onChange={setPhoto} label="📷 Parchi ki photo" />
+        <button onClick={save} disabled={busy || !(Number(f.amount) > 0)} className="mt-3 w-full rounded-xl bg-slate-900 py-3 text-lg font-bold text-white disabled:opacity-50">Bhejein</button>
+        <button onClick={() => setOpen(false)} className="mt-2 w-full text-sm text-slate-500 underline">chhorein</button></>}
+      {err && <p className="mt-2 text-sm text-rose-700">{err}</p>}
+    </Box>
+  );
+}

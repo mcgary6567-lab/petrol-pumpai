@@ -386,3 +386,135 @@ test("Tanker tracking module off: the GPS device / phone app is refused and the 
   } finally { db.setSetting(1, "module_tankers", "1"); forgetModules(1); }
   assert.equal(await g(), 200, "on again");
 });
+
+test("Tanker pro: seal + challan + loss in Rs, expenses, fare & cost, stops on the way, off-route, late, idling, papers, service, summary, hotspots", async () => {
+  const db = await import("../src/db.js");
+  const tt = await import("../src/routes/tankerTrack.js");
+  const T = 1;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const JPG = "data:image/jpeg;base64," + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]).toString("base64");
+  ok(await call("manager", "PUT", "/api/tanker-settings", { offRouteKm: 2, lateFactor: 50, kmpl: 4, bhatta: 500, idleMin: 15, summary: 1, docsDays: 15, nightFrom: 0, nightTo: 0 }), "settings");
+  const A = ok(await call("manager", "POST", "/api/tanker-places", { name: "Pro depot", kind: "depot", lat: 30.00, lng: 72.00, radius_m: 300 }), "A");
+  const B = ok(await call("manager", "POST", "/api/tanker-places", { name: "Pro pump", kind: "pump", lat: 30.20, lng: 72.00, radius_m: 300 }), "B");
+  const C = ok(await call("manager", "POST", "/api/tanker-places", { name: "Pro client", kind: "client", lat: 30.10, lng: 72.00, radius_m: 300 }), "C");
+  const now = Date.now();
+  // a trip that follows the road A → B, its points given at times in the past
+  const north = (startMs: number, gapMin = 3, n = 11) => Array.from({ length: n }, (_, i) => ({ lat: 30 + (0.2 * i) / (n - 1), lng: 72.0, acc: 8, speed: 18, at: iso(startMs + i * gapMin * 60_000) }));
+  const mk = async (no: string, extra: any = {}) => ok(await call("manager", "POST", "/api/tanker-trips", { tanker_no: no, driver_name: "Pro Driver", from_place_id: A.id, to_place_id: B.id, product: "HSD", litres: 10000, ...extra }), "trip " + no);
+  const back = (id: number, ms: number) => db.run("UPDATE tanker_trips SET created_at=? WHERE id=?", iso(ms), id);
+  for (const k of [0, 1]) { const x = await mk(`PRO-R${k}`); back(x.id, now - 10 * 3600_000); ok(await call("", "POST", `/api/track/${x.link_token}/ping`, { points: north(now - 9 * 3600_000 + k * 3600_000) }), "ref ping"); }
+  assert.equal(tt.usualMinutes(T, A.id, B.id), 30, "usual time learnt from finished trips");
+
+  // seal + challan from the driver's link
+  const tr = await mk("PRO-1", { fare: 30000 });
+  back(tr.id, now - 3 * 3600_000);
+  assert.equal((await call("", "POST", `/api/track/${tr.link_token}/loading`, {})).status, 400, "something needed");
+  assert.equal((await call("", "POST", `/api/track/${tr.link_token}/loading`, { photo: "data:image/jpeg;base64,PGh0bWw+" })).status, 400, "not a real photo");
+  const dv = ok(await call("", "POST", `/api/track/${tr.link_token}/loading`, { seal_no: "SL-445", loaded_l: 10000, photo: JPG }), "loading");
+  assert.deepEqual([dv.seal_no, dv.loaded_l, dv.has_challan], ["SL-445", 10000, true]);
+  assert.ok(db.get("SELECT id FROM notifications WHERE type='tanker_loading'"), "managers told");
+  // a road expense from the driver, with the slip; then the manager approves it
+  ok(await call("", "POST", `/api/track/${tr.link_token}/expense`, { kind: "toll", amount: 700, note: "M-3", photo: JPG }), "expense");
+  let list = ok(await call("manager", "GET", "/api/tanker-trips"), "list");
+  const pe = list.pending_expenses.find((e: any) => e.trip_id === tr.id);
+  assert.ok(pe && pe.status === "pending" && pe.photo_id, "waits for approval, with its photo");
+  assert.equal((await call("salesman", "POST", `/api/tanker-expenses/${pe.id}/approve`, {})).status, 403);
+  ok(await call("manager", "POST", `/api/tanker-expenses/${pe.id}/approve`, {}), "approve");
+  assert.equal((await call("manager", "POST", `/api/tanker-expenses/${pe.id}/booked`, { expense_id: 999999 })).status, 400, "only a real expense");
+  // the trip drives off the usual road (6 km east) → off-route alert; then reaches the pump
+  const offPts = [{ lat: 30.0, lng: 72.0, acc: 8, at: iso(now - 170 * 60_000) }, { lat: 30.05, lng: 72.0, acc: 8, speed: 18, at: iso(now - 160 * 60_000) },
+    { lat: 30.10, lng: 72.062, acc: 8, speed: 18, at: iso(now - 150 * 60_000) }, { lat: 30.15, lng: 72.0, acc: 8, speed: 18, at: iso(now - 140 * 60_000) }, { lat: 30.20, lng: 72.0, acc: 8, at: iso(now - 130 * 60_000) }];
+  ok(await call("", "POST", `/api/track/${tr.link_token}/ping`, { points: offPts }), "drive");
+  assert.ok(db.get("SELECT id FROM tanker_events WHERE trip_id=? AND kind='off_route'", tr.id), "off-route event");
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_off_route'"), "off-route alert");
+  assert.equal(db.get("SELECT status FROM tanker_trips WHERE id=?", tr.id)!.status, "arrived");
+  // received at the pump with another seal number, 60 L short of the challan → seal alert + loss in Rs
+  const tank = db.get(`SELECT k.id FROM tanks k JOIN stations s ON s.id=k.station_id WHERE s.tenant_id=1 AND k.product='HSD' AND k.capacity_l - k.current_l > 500 LIMIT 1`)!;
+  const sup = db.get("SELECT id FROM suppliers WHERE tenant_id=1 LIMIT 1")!;
+  const dl = ok(await call("manager", "POST", "/api/stock/delivery", { tank_id: tank.id, supplier_id: sup.id, purchase_rate: 250, tanker_no: "PRO-1", invoice_l: 200, received_l: 140, seal_no: "SL-999", trip_id: tr.id }), "receive");
+  assert.equal(db.get("SELECT trip_id FROM deliveries WHERE id=?", dl.id)!.trip_id, tr.id, "delivery tied to the trip");
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_seal'"), "seal mismatch alert");
+  const v = ok(await call("manager", "GET", `/api/tanker-trips/${tr.id}`), "trip").trip;
+  assert.equal(v.loaded_l, 10000); assert.equal(v.delivered_l, 140); assert.equal(v.loss_l, 9860);
+  assert.equal(v.loss_rs, 9860 * 250, "loss priced at the purchase rate");
+  assert.equal(v.seal_mismatch, true);
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_loss'"), "loss alert");
+  // cost: diesel by km at 4 km/L + approved toll + bhatta; profit = fare − cost
+  assert.equal(v.exp_rs, 700); assert.equal(v.bhatta, 500);
+  assert.ok(v.diesel_l > 5 && v.diesel_rs > 0, `diesel ${v.diesel_l} L Rs ${v.diesel_rs}`);
+  assert.equal(v.cost_rs, v.diesel_rs + 700 + 500);
+  assert.equal(v.profit_rs, 30000 - v.cost_rs);
+  // the manager corrects the info
+  assert.equal(ok(await call("manager", "PATCH", `/api/tanker-trips/${tr.id}/info`, { delivered_l: 9990 }), "info").loss_l, 10);
+  // report carries the money
+  const rep = ok(await call("manager", "GET", "/api/tanker-report"), "report");
+  const drow = rep.drivers.find((d: any) => d.name === "Pro Driver");
+  assert.ok(drow.loss_l >= 10 && drow.cost_rs > 0 && drow.fare_rs === 30000 && drow.off_route >= 1, JSON.stringify(drow));
+
+  // stops on the way: a client at C with 4,000 L; reaching it marks it; the driver says how much was dropped
+  const md = await mk("PRO-2", { drops: [{ place_id: C.id, client_name: "Haji", litres: 4000 }, { place: "Unsaved stop", litres: 1000 }] });
+  back(md.id, now - 60 * 60_000);
+  assert.equal(md.drops.length, 2); assert.equal(md.next_drop.name, "Pro client");
+  ok(await call("", "POST", `/api/track/${md.link_token}/ping`, { points: [{ lat: 30.0, lng: 72.0, acc: 8, at: iso(now - 50 * 60_000) }, { lat: 30.10, lng: 72.0, acc: 8, at: iso(now - 40 * 60_000) }] }), "to C");
+  const dd = db.get("SELECT * FROM tanker_drops WHERE trip_id=? AND seq=1", md.id)!;
+  assert.ok(dd.arrived_at, "stop reached");
+  const dv2 = ok(await call("", "POST", `/api/track/${md.link_token}/drop/${dd.id}`, { delivered_l: 3990 }), "dropped");
+  assert.equal(dv2.drops[0].delivered_l, 3990);
+  // half way through its stops a trip is not "short": no loss until the pump receipt or the manager's total
+  let mv = ok(await call("manager", "PATCH", `/api/tanker-trips/${md.id}/info`, { loaded_l: 10000 }), "loaded");
+  assert.deepEqual([mv.drops_l, mv.delivered_l, mv.loss_l], [3990, null, null]);
+  mv = ok(await call("manager", "PATCH", `/api/tanker-trips/${md.id}/info`, { delivered_l: 9950 }), "total");
+  assert.equal(mv.loss_l, 50);
+  // repeat copies the stops
+  ok(await call("manager", "POST", `/api/tanker-trips/${md.id}/cancel`, {}), "cancel");
+  const rp = ok(await call("manager", "POST", `/api/tanker-trips/${md.id}/repeat`, {}), "repeat");
+  assert.equal(rp.drops.length, 2, "stops copied");
+  ok(await call("manager", "POST", `/api/tanker-trips/${rp.id}/cancel`, {}), "cancel repeat");
+
+  // late: running far longer than the usual 30 min
+  const lt = await mk("PRO-3");
+  db.run("UPDATE tanker_trips SET status='running', started_at=?, last_at=?, last_lat=30.05, last_lng=72.0, moved_at=? WHERE id=?", iso(now - 120 * 60_000), iso(now - 60_000), iso(now - 60_000), lt.id);
+  // idling: a GPS device with the engine on, standing 30 min
+  const tkr = (db.run("INSERT INTO tankers (tenant_id,number,device_imei,ignition,tracker_seen,created_at) VALUES (1,'PRO-IDLE','359633100000888',1,?,?)", iso(now), iso(now)) as any).id;
+  const it = ok(await call("manager", "POST", "/api/tanker-trips", { tanker_id: tkr, to_place: "X" }), "idle trip");
+  db.run("UPDATE tanker_trips SET status='running', started_at=?, last_at=?, last_lat=30.3, last_lng=72.3, moved_at=?, moved_lat=30.3, moved_lng=72.3, in_place_id=? WHERE id=?",
+    iso(now - 60 * 60_000), iso(now - 60_000), iso(now - 30 * 60_000), B.id, it.id);
+  await tt.tankerWatch(T);
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_late'"), "late alert");
+  assert.equal(db.get("SELECT late_notified FROM tanker_trips WHERE id=?", lt.id)!.late_notified, 1, "once");
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_idle'"), "idling alert");
+  for (const x of [lt.id, it.id]) ok(await call("manager", "POST", `/api/tanker-trips/${x}/cancel`, {}), "close");
+
+  // papers and service
+  const day = (n: number) => new Date(Date.now() + 5 * 3600_000 + n * 86_400_000).toISOString().slice(0, 10);
+  ok(await call("manager", "PATCH", `/api/tanker-fleet/tankers/${tkr}`, { fitness_expiry: day(5), kmpl: 3 }), "papers");
+  const drv = ok(await call("manager", "POST", "/api/tanker-fleet/drivers", { name: "Licence Man", licence_expiry: day(-2) }), "driver");
+  const mt = ok(await call("manager", "POST", "/api/tanker-fleet/maint", { tanker_id: tkr, item: "Oil change", every_km: 100, done_ago_km: 150 }), "service item");
+  list = ok(await call("manager", "GET", "/api/tanker-trips"), "list2");
+  assert.ok(list.docs_due.some((d: any) => d.who === "PRO-IDLE" && d.days === 5) && list.docs_due.some((d: any) => d.who === "Licence Man" && d.days === -2));
+  assert.ok(list.maint.find((m: any) => m.id === mt.id).left_km < 0, "overdue");
+  assert.ok(tt.tankerDaily(T) >= 3, "papers + service alerts");
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_docs' AND title LIKE '%Fitness%'") && db.get("SELECT id FROM alerts WHERE type='tanker_service'"));
+  assert.equal(tt.tankerDaily(T), 0, "not twice");
+  ok(await call("manager", "POST", `/api/tanker-fleet/maint/${mt.id}/done`, {}), "service done");
+  assert.equal(ok(await call("manager", "GET", "/api/tanker-trips"), "l3").maint.find((m: any) => m.id === mt.id).left_km, 100);
+  ok(await call("manager", "PATCH", `/api/tanker-fleet/drivers/${drv.id}`, { active: false }), "driver off");
+
+  // evening summary
+  const sm = tt.tankerDaySummary(T)!;
+  assert.ok(sm && sm.includes("tanker khulasa") && sm.includes("Raste se hate"), sm);
+  ok(await call("manager", "PUT", "/api/tanker-settings", { summary: 0 }), "summary off");
+  assert.equal(tt.tankerDaySummary(T), null);
+  ok(await call("manager", "PUT", "/api/tanker-settings", { summary: 1 }), "summary on");
+
+  // hotspots: the same unknown spot twice → listed; saving it as a place adopts those stops
+  for (const k of [0, 1]) db.run("INSERT INTO tanker_stops (tenant_id,trip_id,lat,lng,from_at,to_at,minutes,place_id) VALUES (1,?,?,?,?,?,?,NULL)", tr.id, 30.4 + k * 0.0003, 72.4, iso(now - 3600_000), iso(now - 3000_000), 25);
+  const hs = ok(await call("manager", "GET", "/api/tanker-hotspots"), "hotspots").spots;
+  const spot = hs.find((x: any) => Math.abs(x.lat - 30.40015) < 0.001);
+  assert.ok(spot && spot.stops === 2 && spot.minutes === 50, JSON.stringify(hs));
+  const ok1 = ok(await call("manager", "POST", "/api/tanker-places", { name: "Shan dhaba", kind: "other", lat: spot.lat, lng: spot.lng, radius_m: 300 }), "mark OK");
+  assert.equal(db.get("SELECT COUNT(*) n FROM tanker_stops WHERE place_id=?", ok1.id)!.n, 2, "old stops adopted");
+  assert.ok(!ok(await call("manager", "GET", "/api/tanker-hotspots"), "h2").spots.some((x: any) => Math.abs(x.lat - 30.40015) < 0.001), "gone from the list");
+  for (const p of [A, B, C, ok1]) ok(await call("manager", "DELETE", `/api/tanker-places/${p.id}`), "clean");
+  ok(await call("manager", "PUT", "/api/tanker-settings", { bhatta: 0, nightFrom: 0, nightTo: 5 }), "reset");
+});

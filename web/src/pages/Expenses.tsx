@@ -30,7 +30,9 @@ export default function Expenses() {
   const cats = useApi<any>("/expense-categories");
   const stations = useApi<any[]>("/stations");
   const { busy, run } = useAction();
-  const [adding, setAdding] = useState(false);
+  // from Tanker tracking ("Expenses mein darj karein"): the approved road expense comes filled in
+  const [pre] = useState(() => { const q = new URLSearchParams(window.location.search); return q.get("add") ? q : null; });
+  const [adding, setAdding] = useState(Boolean(pre));
   const [setup, setSetup] = useState(false);
   const [fixed, setFixed] = useState(false);
   const [slip, setSlip] = useState<any>(null);
@@ -153,15 +155,19 @@ export default function Expenses() {
       </>}
 
       {slip && <VoucherSlip r={slip} onClose={() => setSlip(null)} />}
-      {adding && <ExpenseForm categories={cats.data.categories} stations={stations.data ?? []} limit={data.approval_limit} canApprove={can("expenses.approve")} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); refresh(); }} />}
+      {adding && <ExpenseForm categories={cats.data.categories} stations={stations.data ?? []} limit={data.approval_limit} canApprove={can("expenses.approve")} pre={pre}
+        onClose={() => { setAdding(false); if (pre) window.history.replaceState(null, "", "/expenses"); }}
+        onSaved={(r: any) => { setAdding(false); refresh(); const tx = pre?.get("tx"); if (tx && r?.id) api(`/tanker-expenses/${tx}/booked`, { body: { expense_id: r.id } }).catch(() => {}); if (pre) window.history.replaceState(null, "", "/expenses"); }} />}
       {fixed && <FixedCosts categories={cats.data.categories} stations={stations.data ?? []} onClose={() => { setFixed(false); refresh(); }} />}
       {setup && <CategorySetup data={cats.data} onClose={() => setSetup(false)} onChanged={refresh} />}
     </div>
   );
 }
 
-function ExpenseForm({ categories, stations, limit, canApprove, onClose, onSaved }: { categories: any[]; stations: any[]; limit: number; canApprove: boolean; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({ category: categories[0]?.name ?? "", amount: "", paid_to: "", method: "cash", station_id: "", note: "", receipt_ref: "", expense_date: new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10), photo_id: null as number | null });
+function ExpenseForm({ categories, stations, limit, canApprove, onClose, onSaved, pre }: { categories: any[]; stations: any[]; limit: number; canApprove: boolean; onClose: () => void; onSaved: (r?: any) => void; pre?: URLSearchParams | null }) {
+  const preCat = pre && (categories.find((c) => c.name === pre.get("cat")) ?? categories.find((c) => /tanker|transport|freight|kiraya|toll|travel/i.test(c.name)));
+  const [f, setF] = useState({ category: preCat?.name ?? categories[0]?.name ?? "", amount: pre?.get("amount") ?? "", paid_to: pre?.get("paid_to") ?? "", method: "cash", station_id: "", note: pre?.get("note") ?? "", receipt_ref: "",
+    expense_date: new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10), photo_id: (Number(pre?.get("photo")) || null) as number | null });
   const [account, setAccount] = useState<number | null>(null);
   const { busy, run } = useAction();
   return (
@@ -169,7 +175,8 @@ function ExpenseForm({ categories, stations, limit, canApprove, onClose, onSaved
       <form className="space-y-3" onSubmit={async (e) => {
         e.preventDefault();
         const body = { ...f, amount: Number(f.amount), station_id: f.station_id ? Number(f.station_id) : null, paid_to: f.paid_to || null, note: f.note || null, receipt_ref: f.receipt_ref || null, account_id: f.method === "cash" ? null : account };
-        if (await run(() => api("/expenses", { body }), (r: any) => r.status === "pending" ? "Saved — waiting for admin approval" : "Expense saved")) onSaved();
+        const r = await run(() => api("/expenses", { body }), (x: any) => x.status === "pending" ? "Saved — waiting for admin approval" : "Expense saved");
+        if (r) onSaved(r);
       }}>
         <div className="flex items-center gap-2 rounded-lg bg-sky-50 p-2 text-sm">
           <PhotoButton kind="receipt" label="Photo of bill" onRead={(r, id) => setF((x) => ({

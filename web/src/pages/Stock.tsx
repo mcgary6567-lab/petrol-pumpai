@@ -21,7 +21,7 @@ export default function Stock() {
   const stock = useApi<any>(`/stock${stockQs ? `?${stockQs}` : ""}`);
   const suppliers = useApi<any[]>("/suppliers");
   const [addSup, setAddSup] = useState(false);
-  const { can } = useAuth();
+  const { can, modules } = useAuth();
   const { busy, run } = useAction();
   const [dip, setDip] = useState({ tank_id: "", measured_l: "", cm: "", temp: "" });
   // the stick is read in mm on most OMC charts, in cm on older ones; the API takes cm
@@ -41,7 +41,8 @@ export default function Stock() {
   }, [dip.cm, dipTank, dipUnit]);
   // from Tanker tracking ("⛽ Tanker receive karein"): tanker no., litres and fuel come filled in; the tank is picked below
   const pre = new URLSearchParams(window.location.search);
-  const [del, setDel] = useState<any>({ tank_id: "", invoice_l: pre.get("litres") ?? "", received_l: "", tanker_no: pre.get("tanker") ?? "", supplier_id: "", purchase_rate: "", freight: "", photo_id: null });
+  const [del, setDel] = useState<any>({ tank_id: "", invoice_l: pre.get("litres") ?? "", received_l: "", tanker_no: pre.get("tanker") ?? "", supplier_id: "", purchase_rate: "", freight: "", photo_id: null, seal_no: "" });
+  const preTrip = Number(pre.get("trip")) || null; // the tracked trip this tanker came on
   const preProduct = pre.get("product");
   useEffect(() => {
     if (!preProduct || del.tank_id || !dash.data) return;
@@ -127,9 +128,10 @@ export default function Stock() {
         <form id="receive-delivery" className="card min-w-0 space-y-3 p-4" onSubmit={async (e) => {
           e.preventDefault();
           const r = await run(() => api("/stock/delivery", { body: { tank_id: Number(del.tank_id || tanks[0].id), invoice_l: Number(del.invoice_l), received_l: Number(del.received_l), tanker_no: del.tanker_no,
-            supplier_id: del.supplier_id ? Number(del.supplier_id) : null, purchase_rate: del.purchase_rate ? Number(del.purchase_rate) : null, freight: del.freight ? Number(del.freight) : null, photo_id: del.photo_id ?? null } }),
+            supplier_id: del.supplier_id ? Number(del.supplier_id) : null, purchase_rate: del.purchase_rate ? Number(del.purchase_rate) : null, freight: del.freight ? Number(del.freight) : null, photo_id: del.photo_id ?? null,
+            ...(modules.tankers ? { seal_no: del.seal_no?.trim() || null, trip_id: preTrip } : {}) } }),
             (x: any) => `Delivery saved. Shortage ${x.shortage_pct}%${x.claim_id ? " — a shortage claim was opened (Accounts & tax → Tanker claims)" : ""}`);
-          if (r) { setDel({ ...del, invoice_l: "", received_l: "", tanker_no: "", purchase_rate: "", freight: "", photo_id: null }); refresh(); suppliers.reload(); }
+          if (r) { setDel({ ...del, invoice_l: "", received_l: "", tanker_no: "", purchase_rate: "", freight: "", photo_id: null, seal_no: "" }); refresh(); suppliers.reload(); }
         }}>
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-semibold">Receive tanker delivery</h2>
@@ -147,6 +149,8 @@ export default function Stock() {
             <Field label="Invoice litres"><input className="input" type="number" inputMode="decimal" step="any" min={1} required value={del.invoice_l} onChange={(e) => setDel({ ...del, invoice_l: e.target.value })} /></Field>
             <Field label="Received (dip difference)"><input className="input" type="number" inputMode="decimal" step="any" min={1} required value={del.received_l} onChange={(e) => setDel({ ...del, received_l: e.target.value })} /></Field>
             <Field label="Tanker no."><input className="input" value={del.tanker_no} onChange={(e) => setDel({ ...del, tanker_no: e.target.value })} /></Field>
+            {modules.tankers && <Field label="Seal number (tanker par)"><input className="input" value={del.seal_no} onChange={(e) => setDel({ ...del, seal_no: e.target.value })} placeholder="Seal par likha number" />
+              <span className="mt-0.5 block text-[11px] text-slate-500">Depot wale seal se milaya jata hai · <span lang="ur" dir="rtl" className="font-urdu">سیل نمبر</span></span></Field>}
             <div className="col-span-2"><Field label="Supplier (depot → company → banda) · سپلائر"><select className="input" required value={del.supplier_id} onChange={(e) => setDel({ ...del, supplier_id: e.target.value })}>
               <option value="">— choose supplier —</option>{supplierOpts(suppliers.data ?? [])}</select>
               {can("suppliers.manage") && <button type="button" className="mt-1 min-h-9 text-xs font-medium text-brand-700 hover:underline" onClick={() => setAddSup(true)}>+ New supplier · نیا سپلائر</button>}</Field></div>

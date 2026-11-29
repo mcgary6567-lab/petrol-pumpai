@@ -61,6 +61,7 @@ const PHOTO_LINKS: [table: string, column: string][] = [
   ["expenses", "photo_id"], ["sales", "photo_id"], ["deliveries", "photo_id"], ["bank_deposits", "photo_id"],
   ["licences", "photo_id"], ["checklist_entries", "photo_id"], ["utility_bills", "photo_id"], ["trainings", "photo_id"],
   ["machines", "photo_id"], ["machine_logs", "photo_id"], ["attendance", "in_photo_id"], ["attendance", "out_photo_id"],
+  ["tanker_trips", "challan_photo_id"], ["tanker_expenses", "photo_id"],
 ];
 
 /** Only the CEO/admin may delete an uploaded photo; everyone else can only view it. */

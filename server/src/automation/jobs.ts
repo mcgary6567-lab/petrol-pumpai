@@ -1,5 +1,5 @@
 /** Fully automated background jobs. Each returns a short human-readable result for the Automations page. */
-import { tankerWatch, tankerCleanup } from "../routes/tankerTrack.js";
+import { tankerWatch, tankerCleanup, tankerDaily, tankerDaySummary } from "../routes/tankerTrack.js";
 import { all, get, getSetting, pkDate, pkDayStart, run, type Row } from "../db.js";
 import { scoreCustomers, detectAnomalies, tankOutlook, kpis, insights, sensitivity } from "../ai/analytics.js";
 import { createAlert, paymentLink, pkr, round2 } from "../services.js";
@@ -209,6 +209,26 @@ export const JOBS: Job[] = [
     description: "Every 10 minutes: tells the managers when a tanker stands at a place that is not a saved depot / pump / client, its phone stopped sending the location for 30 minutes or its battery is low; WhatsApps the client when the tanker is about 30 minutes away; flags a trip with an unknown stop whose delivery came short.",
     cron: "*/10 * * * *",
     run: async (t) => `${await tankerWatch(t)} tanker alerts`,
+  },
+  {
+    key: "tanker_daily",
+    name: "Tanker papers & service reminders",
+    description: "Every morning: reminds the managers when a tanker's fitness, route permit or insurance, or a driver's licence, runs out within 15 days (owner can change), and when a service item (oil change …) is due by the km the tanker was tracked.",
+    cron: "11 8 * * *",
+    run: async (t) => `${tankerDaily(t)} reminders`,
+  },
+  {
+    key: "tanker_summary",
+    name: "Tanker evening summary (WhatsApp)",
+    description: "At 8:41pm WhatsApps the owner the day's tanker summary: trips arrived, km, alerts (unknown stops, off route, late, over-speed), fuel short against the challan and expenses waiting for approval. Only on a day with tanker activity; can be switched off in Tanker tracking → Settings.",
+    cron: "41 20 * * *",
+    run: async (t) => {
+      const text = tankerDaySummary(t);
+      if (!text) return "no tanker activity today";
+      const phone = ownerPhone(t);
+      if (phone) await sendToPhone(phone, text);
+      return phone ? "summary sent" : "no owner phone";
+    },
   },
   {
     key: "tanker_cleanup",

@@ -24,6 +24,7 @@ import { linkPhotos, photosFor, proofPhotos, proofCol } from "./capture.js";
 import { settleShift, shiftReadings, shiftSummary, shiftReport, shiftFuels, shiftDipRecon } from "../shifts.js";
 import { notify, staff, announce } from "../notifications.js";
 import { product, ownStation, ownTank, pkDay, listText, optId } from "./operationsShared.js";
+import { linkDelivery } from "./tankerTrack.js";
 
 /** Stock: dip readings and tanker deliveries. */
 export const stockRoutes = Router();
@@ -81,6 +82,8 @@ stockRoutes.post("/stock/delivery", requirePerm("stock.manage"), h((req) => {
     purchase_rate: z.number({ error: "Enter the purchase rate per litre from the supplier invoice · ریٹ لکھیں" }).positive("Enter the purchase rate per litre from the supplier invoice"),
     photo_id: z.number().optional().nullable(),
     freight: z.number().min(0).optional().nullable(),
+    // tanker tracking: the trip this tanker came on, and the seal number seen at the pump (checked against the depot's)
+    trip_id: z.number().int().optional().nullable(), seal_no: z.string().trim().max(40).optional().nullable(),
   }), req.body);
   const t = ownTank(tid(req), b.tank_id);
   const supplier = get("SELECT * FROM suppliers WHERE id=? AND tenant_id=?", b.supplier_id, tid(req));
@@ -95,6 +98,8 @@ stockRoutes.post("/stock/delivery", requirePerm("stock.manage"), h((req) => {
     run("UPDATE tanks SET current_l = current_l + ? WHERE id=?", b.received_l, t.id);
     closeOrderOnDelivery(tid(req), supplier.id, t.id, id);
     if (b.photo_id && linkPhotos(tid(req), [b.photo_id], `delivery:${id}`)) { run("UPDATE deliveries SET photo_id=? WHERE id=?", b.photo_id, id); }
+    if (b.seal_no) run("UPDATE deliveries SET seal_no=? WHERE id=?", b.seal_no, id);
+    linkDelivery(tid(req), id, b.trip_id ?? null); // never throws; does nothing when tanker tracking is off
     const claim = claimForDelivery(tid(req), id);
     if (shortage >= 0.3)
       createAlert(tid(req), { station_id: t.station_id, type: "short_delivery", severity: shortage >= 0.8 ? "critical" : "warning",

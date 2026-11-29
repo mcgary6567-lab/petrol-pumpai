@@ -16,7 +16,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { all, get, run, now, getSetting, setSetting } from "../db.js";
 import { h, parse, tid, requirePerm, requireModule, tankersModuleOn } from "../auth.js";
-import { AppError, audit, createAlert } from "../services.js";
+import { AppError, audit, createAlert, priceOf } from "../services.js";
 import { notify, staff } from "../notifications.js";
 import { sendDirect } from "../whatsapp/cloud.js";
 import { config } from "../config.js";
@@ -26,10 +26,65 @@ export const tankerTrackPublic = Router();
 /* "Tanker tracking" is a paid add-on module: with it off, the screens, the driver / client links, the phone app and the
  * GPS device are all refused, and the background jobs skip the pump. (This router is mounted on the whole /api, so the
  * guard is on the tanker paths only.) */
-tankerTrack.use(["/tanker-trips", "/tanker-places", "/tanker-settings", "/tanker-report", "/tanker-history", "/tanker-quick", "/tanker-fleet", "/tankers/:id/tracker-code", "/tankers/:id/device-imei"],
+tankerTrack.use(["/tanker-trips", "/tanker-places", "/tanker-settings", "/tanker-report", "/tanker-history", "/tanker-quick", "/tanker-fleet", "/tanker-expenses", "/tanker-hotspots",
+  "/tankers/:id/tracker-code", "/tankers/:id/device-imei"],
   requireModule("tankers"));
 const OFF_MSG = "Tanker tracking is pump par band hai";
 const needOn = (t: number) => { if (!tankersModuleOn(t)) throw new AppError(403, OFF_MSG); };
+const normNo = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const pick = <T extends Record<string, any>>(o: T, keys: (keyof T)[]) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+
+/** cost of a litre of a product: the last purchase rate paid for it, else today's pump price */
+function rateOf(t: number, product: string | null | undefined): number | null {
+  if (!product) return null;
+  const r = get(`SELECT d.purchase_rate r FROM deliveries d JOIN tanks k ON k.id=d.tank_id JOIN stations s ON s.id=k.station_id
+    WHERE s.tenant_id=? AND k.product=? AND d.purchase_rate > 0 ORDER BY d.id DESC LIMIT 1`, t, product);
+  if (r?.r) return Number(r.r);
+  try { const p = priceOf(t, product); return p > 0 ? p : null; } catch { return null; }
+}
+
+/** a photo sent by the driver (challan, toll slip) or the manager: a real JPEG / PNG / WebP up to 4 MB, kept as proof */
+const photoField = z.string().regex(/^data:image\/(jpeg|png|webp);base64,/, "Photo JPEG / PNG honi chahiye").max(6_000_000);
+function savePhoto(t: number, dataUrl: string, kind: string, ref: string | null, by: number | null = null) {
+  const [, , data] = dataUrl.match(/^data:(image\/[a-z]+);base64,(.*)$/s) ?? [];
+  const bytes = Buffer.from(data ?? "", "base64");
+  if (!bytes.length || bytes.length > 4 * 1024 * 1024) throw new AppError(400, "Photo bohat bari hai (4 MB tak)");
+  const real = bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ? "image/jpeg"
+    : bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])) ? "image/png"
+    : bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP" ? "image/webp" : null;
+  if (!real) throw new AppError(400, "Photo JPEG / PNG honi chahiye");
+  return run("INSERT INTO photos (tenant_id,kind,ref,mime,data,created_by,created_at) VALUES (?,?,?,?,?,?,?)", t, kind, ref, real, bytes, by, now()).id;
+}
+
+/** A trip in money: litres loaded (challan) vs delivered → loss in litres and rupees; diesel by km + road expenses +
+ *  driver's allowance → cost; fare (kiraya) − cost → profit. Nothing here writes the books. */
+export function moneyOf(r: any) {
+  const t = r.tenant_id as number, cfg = tankerCfg(t);
+  const del = r.delivery_id ? get("SELECT invoice_l, received_l, purchase_rate, seal_no FROM deliveries WHERE id=?", r.delivery_id) : null;
+  const drop = get("SELECT COUNT(*) n, SUM(delivered_l) l FROM tanker_drops WHERE trip_id=? AND delivered_l IS NOT NULL", r.id)!;
+  const loaded = r.loaded_l ?? del?.invoice_l ?? null;
+  // what reached the clients / the pump: the manager's total if he wrote one, else the pump delivery plus the stops on the
+  // way. Until the last of it is known (pump receipt or the manager's figure) there is no loss to show — a trip half way
+  // through its stops is not "short".
+  const dropsL = drop.n ? Number(drop.l) : 0;
+  const delivered = r.delivered_l != null ? Number(r.delivered_l) : del ? Number(del.received_l) + dropsL : null;
+  const rate = del?.purchase_rate ?? rateOf(t, r.product);
+  const loss_l = loaded != null && delivered != null ? r1(Number(loaded) - delivered) : null;
+  const tk = r.tanker_id ? get("SELECT kmpl FROM tankers WHERE id=?", r.tanker_id) : null;
+  const kmpl = Number(tk?.kmpl) > 0 ? Number(tk!.kmpl) : cfg.kmpl;
+  const diesel_l = Number(r.km) > 0 && kmpl > 0 ? r1(Number(r.km) / kmpl) : 0;
+  const dRate = diesel_l ? rateOf(t, "HSD") : null;
+  const diesel_rs = dRate ? Math.round(diesel_l * dRate) : 0;
+  const ex = get("SELECT COALESCE(SUM(CASE WHEN status='approved' THEN amount END),0) ok, COUNT(CASE WHEN status='pending' THEN 1 END) pend FROM tanker_expenses WHERE trip_id=?", r.id)!;
+  const bhatta = r.status === "cancelled" || !r.started_at ? 0 : cfg.bhatta;
+  const cost_rs = Math.round(diesel_rs + Number(ex.ok) + bhatta);
+  const sealPump = del?.seal_no ? normNo(del.seal_no) : null;
+  return { loaded_l: loaded, delivered_l: delivered, drops_l: dropsL, loss_l, loss_rs: loss_l != null && rate ? Math.round(loss_l * rate) : null, rate,
+    diesel_l, diesel_rs, exp_rs: Number(ex.ok), exp_pending: Number(ex.pend), bhatta, cost_rs, profit_rs: r.fare != null ? Math.round(Number(r.fare) - cost_rs) : null,
+    seal_pump: del?.seal_no ?? null, seal_mismatch: Boolean(r.seal_no && sealPump && normNo(r.seal_no) !== sealPump) };
+}
+const dropsOf = (tripId: number) => all("SELECT id, seq, place_id, place_name, lat, lng, client_name, client_phone, litres, delivered_l, arrived_at, done_at FROM tanker_drops WHERE trip_id=? ORDER BY seq", tripId);
 
 const MIN_GAP_MS = 20_000; // points closer together than this are dropped (the phone sends about one a minute)
 const MOVE_M = 150; // moved at least this far → the tanker is moving again
@@ -41,7 +96,9 @@ export function tankerCfg(t: number) {
   const n = (k: string, d: number) => { const v = Number(getSetting(t, k, String(d))); return Number.isFinite(v) ? v : d; };
   return { speed: n("tanker_speed_kmh", 70), nightFrom: n("tanker_night_from", 0), nightTo: n("tanker_night_to", 5), stopMin: n("tanker_stop_min", 20),
     keepDays: n("tanker_keep_days", 90), idleDays: n("tanker_idle_days", 3), etaNotify: n("tanker_eta_notify_min", 30), lowBattery: n("tanker_low_battery", 15),
-    autoTrip: n("tanker_auto_trip", 0) };
+    autoTrip: n("tanker_auto_trip", 0),
+    offRouteKm: n("tanker_off_route_km", 2), lateFactor: n("tanker_late_pct", 50), kmpl: n("tanker_kmpl", 3.5), bhatta: n("tanker_bhatta", 0),
+    idleMin: n("tanker_idle_min", 15), summary: n("tanker_summary", 1), docsDays: n("tanker_docs_days", 15) };
 }
 
 /** metres between two points (haversine) */
@@ -98,9 +155,57 @@ function view(r: any) {
     minutes_since: lastMs ? Math.round((nowMs - lastMs) / 60_000) : null,
     waiting_min: state === "planned" || state === "waiting" ? Math.max(0, Math.round((nowMs - Date.parse(r.started_at ?? r.created_at)) / 60_000)) : null,
     stopped_min: state === "stopped" && movedMs != null ? Math.round((nowMs - movedMs) / 60_000) : null,
-    at_place: inPlace ? { name: inPlace.name, kind: inPlace.kind } : null, depot_wait_min: Math.round(depot), flags, ...etaOf(r) };
+    at_place: inPlace ? { name: inPlace.name, kind: inPlace.kind } : null, depot_wait_min: Math.round(depot), flags, ...etaOf(r), ...moneyOf(r),
+    ...dropView(r), usual_min: r.status === "running" && r.from_place_id && r.to_place_id ? usualMinutes(r.tenant_id, r.from_place_id, r.to_place_id) : null };
+}
+/** the stops on the way: each with its state; the next one not reached yet, with its ETA */
+function dropView(r: any) {
+  const drops = dropsOf(r.id);
+  if (!drops.length) return { drops };
+  const next = drops.find((d) => !d.arrived_at && !d.done_at);
+  const nextEta = next && next.lat != null ? etaOf({ ...r, to_lat: next.lat, to_lng: next.lng }) : null;
+  return { drops, next_drop: next ? { id: next.id, name: next.place_name ?? next.client_name, eta_min: nextEta?.eta_min ?? null, left_km: nextEta?.left_km ?? null } : null };
+}
+/** how long this route (from → to) usually takes: the middle duration of its last 10 finished trips (2 at least) */
+const usualCache = new Map<string, { at: number; v: number | null }>();
+/** the latest finished trip of a route — part of the cache keys, so a new finished trip is counted at once */
+const lastDone = (t: number, from: number, to: number) => Number(get("SELECT MAX(id) m FROM tanker_trips WHERE tenant_id=? AND from_place_id=? AND to_place_id=? AND status='arrived'", t, from, to)?.m ?? 0);
+export function usualMinutes(t: number, from: number, to: number): number | null {
+  const k = `${t}:${from}:${to}:${lastDone(t, from, to)}`, c = usualCache.get(k);
+  if (usualCache.size > 500) usualCache.clear();
+  if (c && Date.now() - c.at < 10 * 60_000) return c.v;
+  const d = all(`SELECT (julianday(arrived_at) - julianday(started_at)) * 1440 m FROM tanker_trips WHERE tenant_id=? AND from_place_id=? AND to_place_id=? AND status='arrived'
+      AND started_at IS NOT NULL AND arrived_at > started_at ORDER BY id DESC LIMIT 10`, t, from, to).map((x) => Number(x.m)).filter((m) => m > 5).sort((a, b) => a - b);
+  const v = d.length >= 2 ? Math.round(d[Math.floor(d.length / 2)]) : null;
+  usualCache.set(k, { at: Date.now(), v });
+  return v;
 }
 const activeTrips = (t: number) => all("SELECT * FROM tanker_trips WHERE tenant_id=? AND status IN ('planned','running') ORDER BY id DESC", t).map(view);
+
+/** km a tanker has been tracked (all its trips) — what the service reminders count */
+function trackedKm(t: number, tk: { id: number; number: string }) {
+  return Math.round(Number(get("SELECT COALESCE(SUM(km),0) k FROM tanker_trips WHERE tenant_id=? AND status<>'cancelled' AND (tanker_id=? OR (tanker_id IS NULL AND UPPER(tanker_no)=?))",
+    t, tk.id, String(tk.number).toUpperCase())!.k));
+}
+/** service items by km: how many km are left before each is due (negative = overdue) */
+function maintOf(t: number, tankers: any[]) {
+  const byId = new Map(tankers.map((x) => [x.id as number, x]));
+  return all("SELECT * FROM tanker_maint WHERE tenant_id=? AND active=1 ORDER BY tanker_id, id", t).flatMap((m) => {
+    const tk = byId.get(m.tanker_id as number) ?? get("SELECT id, number FROM tankers WHERE id=? AND active=1", m.tanker_id);
+    if (!tk) return [];
+    const km = tk.km_total ?? trackedKm(t, tk);
+    return [{ ...m, tanker_no: tk.number, km_now: km, left_km: Math.round(Number(m.every_km) - (km - Number(m.done_km))) }];
+  });
+}
+const DOCS: [string, string][] = [["fitness_expiry", "Fitness"], ["permit_expiry", "Route permit"], ["insurance_expiry", "Insurance"]];
+const daysTo = (d: string) => Math.round((Date.parse(`${d}T00:00:00+05:00`) - Date.parse(`${pkDay(Date.now())}T00:00:00+05:00`)) / 86_400_000);
+/** papers running out within N days (or already out): tanker fitness / route permit / insurance, driver licence */
+function docsDue(t: number, tankers: any[], drivers: any[], within: number) {
+  const out: { who: string; what: string; date: string; days: number; key: string }[] = [];
+  for (const tk of tankers) for (const [col, label] of DOCS) if (tk[col]) { const d = daysTo(tk[col]); if (d <= within) out.push({ who: tk.number, what: label, date: tk[col], days: d, key: `${col}-${tk.id}` }); }
+  for (const dr of drivers) if (dr.licence_expiry) { const d = daysTo(dr.licence_expiry); if (d <= within) out.push({ who: dr.name, what: "Driving licence", date: dr.licence_expiry, days: d, key: `licence-${dr.id}` }); }
+  return out.sort((a, b) => a.days - b.days);
+}
 
 tankerTrack.get("/tanker-trips", requirePerm("stock.manage"), h((req) => {
   const t = tid(req);
@@ -108,16 +213,19 @@ tankerTrack.get("/tanker-trips", requirePerm("stock.manage"), h((req) => {
   // recently closed (2 days) for the live screen; everything older is in History
   const done = all("SELECT * FROM tanker_trips WHERE tenant_id=? AND status IN ('arrived','cancelled') AND COALESCE(arrived_at, created_at) >= ? ORDER BY COALESCE(arrived_at, created_at) DESC LIMIT 30",
     t, new Date(Date.now() - 2 * 86_400_000).toISOString()).map(view);
-  const tankers = all(`SELECT tk.id, tk.number, tk.capacity_l, tk.driver_id, tk.tracker_code, tk.tracker_seen, tk.device_imei, tk.ignition, tk.power, tk.battery, tk.last_lat, tk.last_lng, tk.last_at, d.name driver_name, d.phone driver_phone,
+  const tankers = all(`SELECT tk.id, tk.number, tk.capacity_l, tk.kmpl, tk.fitness_expiry, tk.permit_expiry, tk.insurance_expiry, tk.driver_id, tk.tracker_code, tk.tracker_seen, tk.device_imei, tk.ignition, tk.power, tk.battery, tk.last_lat, tk.last_lng, tk.last_at, d.name driver_name, d.phone driver_phone,
       (SELECT MAX(COALESCE(arrived_at, created_at)) FROM tanker_trips x WHERE x.tenant_id=tk.tenant_id AND (x.tanker_id=tk.id OR x.tanker_no=UPPER(tk.number))) last_trip,
       (SELECT COUNT(*) FROM tanker_trips x WHERE x.tenant_id=tk.tenant_id AND (x.tanker_id=tk.id OR x.tanker_no=UPPER(tk.number)) AND x.status IN ('planned','running')) on_trip
     FROM tankers tk LEFT JOIN drivers d ON d.id=tk.driver_id WHERE tk.tenant_id=? AND tk.active=1 ORDER BY tk.number`, t)
-    .map((x) => ({ ...x, idle_days: x.on_trip ? 0 : x.last_trip ? Math.floor((Date.now() - Date.parse(x.last_trip)) / 86_400_000) : null }));
+    .map((x) => ({ ...x, km_total: trackedKm(t, x), idle_days: x.on_trip ? 0 : x.last_trip ? Math.floor((Date.now() - Date.parse(x.last_trip)) / 86_400_000) : null }));
+  const drivers = all("SELECT id, name, phone, licence_expiry FROM drivers WHERE tenant_id=? AND active=1 ORDER BY name", t);
   return {
     active: activeTrips(t), done, tankers, version: liveOf(t).v,
     idle: tankers.filter((x) => !x.on_trip && (x.idle_days == null || x.idle_days >= cfg.idleDays)),
-    drivers: all("SELECT id, name, phone FROM drivers WHERE tenant_id=? AND active=1 ORDER BY name", t),
-    places: placesOf(t), settings: cfg,
+    drivers, places: placesOf(t), settings: cfg,
+    maint: maintOf(t, tankers), docs_due: docsDue(t, tankers, drivers, cfg.docsDays),
+    pending_expenses: all(`SELECT e.*, x.tanker_no, x.driver_name FROM tanker_expenses e JOIN tanker_trips x ON x.id=e.trip_id
+      WHERE e.tenant_id=? AND (e.status='pending' OR (e.status='approved' AND e.expense_id IS NULL AND e.by_driver=1)) ORDER BY e.id DESC LIMIT 50`, t),
   };
 }));
 
@@ -166,13 +274,39 @@ tankerTrack.get("/tanker-trips/live", requirePerm("stock.manage"), h(async (req,
 }));
 
 /* ---- saved places ---- */
+/** past halts inside a newly saved place's circle stop being "unknown" (e.g. a dhaba marked OK from the hotspot list) */
+function adoptStops(t: number, pl: { id: number; lat: number; lng: number; radius_m: number }) {
+  const dLat = pl.radius_m / 111_000, dLng = pl.radius_m / (111_000 * Math.max(0.2, Math.cos((pl.lat * Math.PI) / 180)));
+  let n = 0;
+  for (const s of all("SELECT id, lat, lng FROM tanker_stops WHERE tenant_id=? AND place_id IS NULL AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?", t, pl.lat - dLat, pl.lat + dLat, pl.lng - dLng, pl.lng + dLng))
+    if (distM(pl, s) <= pl.radius_m) n += Number(run("UPDATE tanker_stops SET place_id=? WHERE id=?", pl.id, s.id).changes ?? 0);
+  return n;
+}
+/** where tankers keep halting at no saved place (last N days): ~300 m spots with how often, how long, which tankers */
+tankerTrack.get("/tanker-hotspots", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req);
+  const days = Math.min(365, Math.max(7, Number(req.query.days) || 90));
+  const rows = all("SELECT s.lat, s.lng, s.minutes, s.from_at, x.tanker_no, x.driver_name FROM tanker_stops s JOIN tanker_trips x ON x.id=s.trip_id WHERE s.tenant_id=? AND s.place_id IS NULL AND s.from_at >= ?",
+    t, new Date(Date.now() - days * 86_400_000).toISOString());
+  const cells = new Map<string, any>();
+  for (const r of rows) {
+    const k = `${Math.round(Number(r.lat) / 0.003)}:${Math.round(Number(r.lng) / 0.003)}`;
+    const c = cells.get(k) ?? { n: 0, minutes: 0, lat: 0, lng: 0, tankers: new Set<string>(), drivers: new Set<string>(), last_at: "" };
+    c.n++; c.minutes += Number(r.minutes) || 0; c.lat += Number(r.lat); c.lng += Number(r.lng); c.tankers.add(r.tanker_no); if (r.driver_name) c.drivers.add(r.driver_name);
+    if (r.from_at > c.last_at) c.last_at = r.from_at;
+    cells.set(k, c);
+  }
+  return { days, spots: [...cells.values()].filter((c) => c.n >= 2).map((c) => ({ lat: Math.round((c.lat / c.n) * 1e6) / 1e6, lng: Math.round((c.lng / c.n) * 1e6) / 1e6, stops: c.n,
+    minutes: Math.round(c.minutes), tankers: [...c.tankers], drivers: [...c.drivers], last_at: c.last_at })).sort((a, b) => b.stops - a.stops || b.minutes - a.minutes).slice(0, 25) };
+}));
 const placeBody = z.object({ name: z.string().trim().min(2).max(60), kind: z.enum(["depot", "pump", "client", "other"]).default("other"),
   lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), radius_m: z.number().min(50).max(5000).default(300) });
 tankerTrack.get("/tanker-places", requirePerm("stock.manage"), h((req) => placesOf(tid(req))));
 tankerTrack.post("/tanker-places", requirePerm("stock.manage"), h((req) => {
   const t = tid(req); const b = parse(placeBody, req.body);
   const { id } = run("INSERT INTO tanker_places (tenant_id,name,kind,lat,lng,radius_m,created_at) VALUES (?,?,?,?,?,?,?)", t, b.name, b.kind, b.lat, b.lng, b.radius_m, now());
-  audit(t, req.user!, "tanker_place.create", `place:${id}`, { name: b.name }); bump(t);
+  const fixed = adoptStops(t, { id, lat: b.lat, lng: b.lng, radius_m: b.radius_m });
+  audit(t, req.user!, "tanker_place.create", `place:${id}`, { name: b.name, stops: fixed }); bump(t);
   return get("SELECT * FROM tanker_places WHERE id=?", id);
 }));
 tankerTrack.patch("/tanker-places/:id", requirePerm("stock.manage"), h((req) => {
@@ -210,21 +344,25 @@ tankerTrack.post("/tanker-fleet/tankers", requirePerm("stock.manage"), h((req) =
 }));
 tankerTrack.patch("/tanker-fleet/tankers/:id", requirePerm("stock.manage"), h((req) => {
   const t = tid(req);
-  const b = parse(z.object({ driver_id: z.number().int().nullable().optional(), capacity_l: z.number().positive().max(100_000).nullable().optional(), active: z.boolean().optional() }), req.body);
+  const dateF = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
+  const b = parse(z.object({ driver_id: z.number().int().nullable().optional(), capacity_l: z.number().positive().max(100_000).nullable().optional(), active: z.boolean().optional(),
+    fitness_expiry: dateF, permit_expiry: dateF, insurance_expiry: dateF, kmpl: z.number().min(0.5).max(20).nullable().optional() }), req.body);
   const tk = get("SELECT * FROM tankers WHERE id=? AND tenant_id=?", Number(req.params.id), t);
   if (!tk) throw new AppError(404, "Tanker nahi mila");
   if (b.driver_id && !get("SELECT id FROM drivers WHERE id=? AND tenant_id=?", b.driver_id, t)) throw new AppError(400, "Driver nahi mila");
   if (b.active === false && get("SELECT id FROM tanker_trips WHERE tenant_id=? AND (tanker_id=? OR tanker_no=?) AND status IN ('planned','running')", t, tk.id, String(tk.number).toUpperCase()))
     throw new AppError(400, "Is tanker ka trip chal raha hai — pehle band karein");
-  run("UPDATE tankers SET driver_id=?, capacity_l=?, active=? WHERE id=?", b.driver_id !== undefined ? b.driver_id : tk.driver_id, b.capacity_l !== undefined ? b.capacity_l : tk.capacity_l,
-    b.active === undefined ? tk.active : b.active ? 1 : 0, tk.id);
+  const keep = (k: keyof typeof b) => (b[k] !== undefined ? b[k] : tk[k]);
+  run("UPDATE tankers SET driver_id=?, capacity_l=?, active=?, fitness_expiry=?, permit_expiry=?, insurance_expiry=?, kmpl=? WHERE id=?", keep("driver_id"), keep("capacity_l"),
+    b.active === undefined ? tk.active : b.active ? 1 : 0, keep("fitness_expiry"), keep("permit_expiry"), keep("insurance_expiry"), keep("kmpl"), tk.id);
   audit(t, req.user!, "tanker.update", `tanker:${tk.id}`, b); bump(t);
   return get("SELECT * FROM tankers WHERE id=?", tk.id);
 }));
-const fleetDriver = z.object({ name: z.string().trim().min(2).max(60), phone: z.string().trim().max(20).optional().nullable() });
+const fleetDriver = z.object({ name: z.string().trim().min(2).max(60), phone: z.string().trim().max(20).optional().nullable(),
+  licence_expiry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional() });
 tankerTrack.post("/tanker-fleet/drivers", requirePerm("stock.manage"), h((req) => {
   const t = tid(req); const b = parse(fleetDriver, req.body);
-  const id = run("INSERT INTO drivers (tenant_id,name,phone,created_at) VALUES (?,?,?,?)", t, b.name, b.phone || null, now()).id;
+  const id = run("INSERT INTO drivers (tenant_id,name,phone,licence_expiry,created_at) VALUES (?,?,?,?,?)", t, b.name, b.phone || null, b.licence_expiry ?? null, now()).id;
   audit(t, req.user!, "driver.add", `driver:${id}`, { name: b.name }); bump(t);
   return get("SELECT id, name, phone FROM drivers WHERE id=?", id);
 }));
@@ -232,19 +370,44 @@ tankerTrack.patch("/tanker-fleet/drivers/:id", requirePerm("stock.manage"), h((r
   const t = tid(req); const b = parse(fleetDriver.partial().extend({ active: z.boolean().optional() }), req.body);
   const d = get("SELECT * FROM drivers WHERE id=? AND tenant_id=?", Number(req.params.id), t);
   if (!d) throw new AppError(404, "Driver nahi mila");
-  run("UPDATE drivers SET name=?, phone=?, active=? WHERE id=?", b.name ?? d.name, b.phone !== undefined ? (b.phone || null) : d.phone, b.active === undefined ? d.active : b.active ? 1 : 0, d.id);
+  run("UPDATE drivers SET name=?, phone=?, active=?, licence_expiry=? WHERE id=?", b.name ?? d.name, b.phone !== undefined ? (b.phone || null) : d.phone, b.active === undefined ? d.active : b.active ? 1 : 0,
+    b.licence_expiry !== undefined ? b.licence_expiry : d.licence_expiry, d.id);
   if (b.active === false) run("UPDATE tankers SET driver_id=NULL WHERE tenant_id=? AND driver_id=?", t, d.id);
   audit(t, req.user!, "driver.update", `driver:${d.id}`, b); bump(t);
-  return get("SELECT id, name, phone, active FROM drivers WHERE id=?", d.id);
+  return get("SELECT id, name, phone, active, licence_expiry FROM drivers WHERE id=?", d.id);
+}));
+/* service reminders by km: "Oil change every 5,000 km" — counted from the km the tanker is tracked */
+tankerTrack.post("/tanker-fleet/maint", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req);
+  const b = parse(z.object({ tanker_id: z.number().int(), item: z.string().trim().min(2).max(40), every_km: z.number().min(100).max(200_000), done_ago_km: z.number().min(0).max(200_000).optional() }), req.body);
+  const tk = get("SELECT * FROM tankers WHERE id=? AND tenant_id=? AND active=1", b.tanker_id, t);
+  if (!tk) throw new AppError(404, "Tanker nahi mila");
+  const km = trackedKm(t, tk);
+  const id = run("INSERT INTO tanker_maint (tenant_id,tanker_id,item,every_km,done_km,done_at,created_at) VALUES (?,?,?,?,?,?,?)", t, tk.id, b.item, b.every_km, km - (b.done_ago_km ?? 0), null, now()).id;
+  audit(t, req.user!, "tanker_maint.add", `tanker:${tk.id}`, { item: b.item, every_km: b.every_km }); bump(t);
+  return get("SELECT * FROM tanker_maint WHERE id=?", id);
+}));
+tankerTrack.post("/tanker-fleet/maint/:id/:act(done|remove)", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req);
+  const m = get("SELECT * FROM tanker_maint WHERE id=? AND tenant_id=? AND active=1", Number(req.params.id), t);
+  if (!m) throw new AppError(404, "Nahi mila");
+  const tk = get("SELECT id, number FROM tankers WHERE id=?", m.tanker_id)!;
+  if (req.params.act === "done") run("UPDATE tanker_maint SET done_km=?, done_at=? WHERE id=?", trackedKm(t, tk), now(), m.id);
+  else run("UPDATE tanker_maint SET active=0 WHERE id=?", m.id);
+  audit(t, req.user!, `tanker_maint.${req.params.act}`, `tanker:${tk.id}`, { item: m.item }); bump(t);
+  return { ok: true };
 }));
 
 /* ---- settings ---- */
 const SETTING_KEYS: Record<string, string> = { speed: "tanker_speed_kmh", nightFrom: "tanker_night_from", nightTo: "tanker_night_to", stopMin: "tanker_stop_min",
-  keepDays: "tanker_keep_days", idleDays: "tanker_idle_days", etaNotify: "tanker_eta_notify_min", lowBattery: "tanker_low_battery", autoTrip: "tanker_auto_trip" };
+  keepDays: "tanker_keep_days", idleDays: "tanker_idle_days", etaNotify: "tanker_eta_notify_min", lowBattery: "tanker_low_battery", autoTrip: "tanker_auto_trip",
+  offRouteKm: "tanker_off_route_km", lateFactor: "tanker_late_pct", kmpl: "tanker_kmpl", bhatta: "tanker_bhatta", idleMin: "tanker_idle_min", summary: "tanker_summary", docsDays: "tanker_docs_days" };
 tankerTrack.put("/tanker-settings", requirePerm("stock.manage"), h((req) => {
   const t = tid(req);
   const b = parse(z.object({ speed: z.number().min(20).max(150), nightFrom: z.number().int().min(0).max(23), nightTo: z.number().int().min(0).max(23), stopMin: z.number().min(5).max(240),
-    keepDays: z.number().int().min(7).max(730), idleDays: z.number().int().min(1).max(60), etaNotify: z.number().int().min(5).max(180), lowBattery: z.number().min(5).max(50), autoTrip: z.number().int().min(0).max(1) }).partial(), req.body);
+    keepDays: z.number().int().min(7).max(730), idleDays: z.number().int().min(1).max(60), etaNotify: z.number().int().min(5).max(180), lowBattery: z.number().min(5).max(50), autoTrip: z.number().int().min(0).max(1),
+    offRouteKm: z.number().min(0.5).max(50), lateFactor: z.number().int().min(10).max(500), kmpl: z.number().min(0.5).max(20), bhatta: z.number().min(0).max(100_000),
+    idleMin: z.number().int().min(5).max(240), summary: z.number().int().min(0).max(1), docsDays: z.number().int().min(1).max(90) }).partial(), req.body);
   for (const [k, v] of Object.entries(b)) if (v != null) setSetting(t, SETTING_KEYS[k], String(v));
   audit(t, req.user!, "tanker.settings", "tanker", b);
   return tankerCfg(t);
@@ -265,17 +428,22 @@ tankerTrack.get("/tanker-report", requirePerm("stock.manage"), h((req) => {
   const evOf = (id: number, k: string) => (ev.find((e) => e.trip_id === id && e.kind === k)?.n as number) ?? 0;
   const tripMin = (x: any) => (x.started_at && (x.arrived_at || x.last_at) ? Math.max(0, (Date.parse(x.arrived_at || x.last_at) - Date.parse(x.started_at)) / 60_000) : 0);
   const add = (map: Map<string, any>, key: string, x: any) => {
-    const o = map.get(key) ?? { name: key, trips: 0, km: 0, total_min: 0, stop_min: 0, unknown_stops: 0, overspeed: 0, night: 0, max_speed: 0, auto_arrived: 0 };
+    const o = map.get(key) ?? { name: key, trips: 0, km: 0, total_min: 0, stop_min: 0, unknown_stops: 0, overspeed: 0, night: 0, max_speed: 0, auto_arrived: 0,
+      off_route: 0, late: 0, loss_l: 0, loss_rs: 0, cost_rs: 0, fare_rs: 0, profit_rs: 0 };
     const st = stopOf.get(x.id);
+    const m = money.get(x.id)!;
+    o.off_route += evOf(x.id, "off_route"); o.late += evOf(x.id, "late");
+    o.loss_l += m.loss_l ?? 0; o.loss_rs += m.loss_rs ?? 0; o.cost_rs += m.cost_rs; if (x.fare != null) { o.fare_rs += Number(x.fare); o.profit_rs += m.profit_rs ?? 0; }
     o.trips++; o.km += Number(x.km) || 0; o.total_min += tripMin(x); o.stop_min += Number(st?.m) || 0; o.unknown_stops += Number(st?.unknown) || 0;
     o.overspeed += evOf(x.id, "overspeed"); o.night += evOf(x.id, "night"); o.max_speed = Math.max(o.max_speed, Math.round((Number(x.max_speed) || 0) * 3.6)); o.auto_arrived += x.arrived_auto ? 1 : 0;
     map.set(key, o);
   };
+  const money = new Map(trips.map((x) => [x.id as number, moneyOf(x)]));
   const byTanker = new Map<string, any>(), byDriver = new Map<string, any>(), byDay = new Map<string, any>();
   for (const x of trips) { add(byTanker, x.tanker_no, x); add(byDriver, x.driver_name || "—", x); add(byDay, pkDay(Date.parse(x.started_at ?? x.created_at)), x); }
   const fin = (o: any) => ({ ...o, km: Math.round(o.km * 10) / 10, drive_min: Math.round(Math.max(0, o.total_min - o.stop_min)), stop_min: Math.round(o.stop_min), total_min: Math.round(o.total_min),
     avg_kmh: o.total_min - o.stop_min > 5 ? Math.round(o.km / ((o.total_min - o.stop_min) / 60)) : null });
-  const drivers = [...byDriver.values()].map(fin).map((o) => ({ ...o, score: Math.max(0, 100 - o.overspeed * 5 - o.unknown_stops * 10 - o.night * 5) })).sort((a, b) => b.score - a.score || b.km - a.km);
+  const drivers = [...byDriver.values()].map(fin).map((o) => ({ ...o, score: Math.max(0, 100 - o.overspeed * 5 - o.unknown_stops * 10 - o.night * 5 - o.off_route * 5) })).sort((a, b) => b.score - a.score || b.km - a.km);
   const cfg = tankerCfg(t);
   const idle = all(`SELECT tk.id, tk.number, (SELECT MAX(COALESCE(arrived_at, created_at)) FROM tanker_trips x WHERE x.tenant_id=tk.tenant_id AND (x.tanker_id=tk.id OR x.tanker_no=UPPER(tk.number))) last_trip
     FROM tankers tk WHERE tk.tenant_id=? AND tk.active=1`, t).map((x) => ({ ...x, idle_days: x.last_trip ? Math.floor((Date.now() - Date.parse(x.last_trip)) / 86_400_000) : null }))
@@ -321,7 +489,7 @@ export function tankerHistory(t: number, q: z.infer<typeof histQuery>) {
     arrived: rows.filter((r) => r.status === "arrived").length, cancelled: rows.filter((r) => r.status === "cancelled").length, auto: rows.filter((r) => r.arrived_auto).length };
   const pages = Math.max(1, Math.ceil(rows.length / q.size));
   const page = Math.min(q.page, pages);
-  return { rows: rows.slice((page - 1) * q.size, page * q.size).map((r) => ({ ...r, km: r1(r.km), minutes: Math.max(0, Math.round(Number(r.minutes) || 0)), stop_min: Math.round(Number(r.stop_min) || 0),
+  return { rows: rows.slice((page - 1) * q.size, page * q.size).map((r) => ({ ...r, ...(q.size <= 200 ? pick(moneyOf(get("SELECT * FROM tanker_trips WHERE id=?", r.id)), ["loss_l", "loss_rs", "cost_rs", "profit_rs", "seal_mismatch"]) : {}), km: r1(r.km), minutes: Math.max(0, Math.round(Number(r.minutes) || 0)), stop_min: Math.round(Number(r.stop_min) || 0),
       depot_min: Math.round(Number(r.depot_min) || 0), max_kmh: r.max_speed ? Math.round(r.max_speed * 3.6) : null })),
     totals, page, pages, size: q.size,
     tankers: all("SELECT DISTINCT tanker_no FROM tanker_trips WHERE tenant_id=? ORDER BY tanker_no", t).map((x) => x.tanker_no as string),
@@ -345,7 +513,8 @@ tankerTrack.get("/tanker-trips/:id", requirePerm("stock.manage"), h((req) => {
   return { trip: view(r), points: all("SELECT lat, lng, speed, at FROM tanker_pings WHERE trip_id=? ORDER BY at, id LIMIT 5000", r.id),
     stops: all("SELECT s.*, p.name place_name, p.kind place_kind FROM tanker_stops s LEFT JOIN tanker_places p ON p.id=s.place_id WHERE s.trip_id=? ORDER BY s.from_at", r.id),
     visits: all("SELECT v.*, p.name place_name, p.kind place_kind FROM tanker_visits v JOIN tanker_places p ON p.id=v.place_id WHERE v.trip_id=? ORDER BY v.in_at", r.id),
-    events: all("SELECT kind, at, value, lat, lng, note FROM tanker_events WHERE trip_id=? ORDER BY at", r.id) };
+    events: all("SELECT kind, at, value, lat, lng, note FROM tanker_events WHERE trip_id=? ORDER BY at", r.id),
+    expenses: all("SELECT * FROM tanker_expenses WHERE trip_id=? ORDER BY id", r.id) };
 }));
 
 const tripBody = z.object({
@@ -355,6 +524,9 @@ const tripBody = z.object({
   from_place_id: z.number().int().optional().nullable(), to_place_id: z.number().int().optional().nullable(),
   client_name: z.string().trim().max(60).optional().nullable(), client_phone: z.string().trim().max(20).optional().nullable(),
   product: z.string().trim().max(12).optional().nullable(), litres: z.number().min(0).max(100000).optional().nullable(), note: z.string().trim().max(200).optional().nullable(),
+  fare: z.number().min(0).max(10_000_000).optional().nullable(),
+  drops: z.array(z.object({ place_id: z.number().int().optional().nullable(), place: z.string().trim().max(80).optional().nullable(), client_name: z.string().trim().max(60).optional().nullable(),
+    client_phone: z.string().trim().max(20).optional().nullable(), litres: z.number().min(0).max(100000).optional().nullable() })).max(8).optional(),
 });
 /** make a trip (manager form, one-click repeat, or the automatic trip when a Traccar tanker leaves a place) */
 export function createTrip(t: number, by: { id: number; name: string } | null, b: z.infer<typeof tripBody>, opts: { start?: boolean } = {}) {
@@ -372,11 +544,18 @@ export function createTrip(t: number, by: { id: number; name: string } | null, b
     throw new AppError(400, `${tankerNo} ka trip pehle se chal raha hai — pehle us ko "Pohanch gaya" ya Cancel karein`);
   const at = now();
   const { id } = run(`INSERT INTO tanker_trips (tenant_id,tanker_id,tanker_no,driver_id,driver_name,driver_phone,from_place,to_place,from_place_id,to_place_id,to_lat,to_lng,
-      client_name,client_phone,client_token,product,litres,note,token,status,created_by,created_at,started_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t, tk?.id ?? null, tankerNo, d?.id ?? null, (b.driver_name || d?.name || null), (b.driver_phone || d?.phone || null),
+      client_name,client_phone,client_token,product,litres,note,token,status,created_by,created_at,started_at,fare)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t, tk?.id ?? null, tankerNo, d?.id ?? null, (b.driver_name || d?.name || null), (b.driver_phone || d?.phone || null),
     fromPl?.name ?? (b.from_place || null), toPl?.name ?? (b.to_place || null), fromPl?.id ?? null, toPl?.id ?? null, toPl?.lat ?? null, toPl?.lng ?? null,
     b.client_name || null, b.client_phone || null, newToken(), b.product || null, b.litres ?? null, b.note || null, newToken(),
-    opts.start ? "running" : "planned", by?.name ?? "Auto (Traccar)", at, opts.start ? at : null);
+    opts.start ? "running" : "planned", by?.name ?? "Auto (Traccar)", at, opts.start ? at : null, b.fare ?? null);
+  // stops on the way (multi-drop): a saved place (with its circle, so arriving is seen) or just a name
+  (b.drops ?? []).forEach((d, i) => {
+    const pl = d.place_id ? get("SELECT * FROM tanker_places WHERE id=? AND tenant_id=? AND active=1", d.place_id, t) : null;
+    if (!pl && !d.place && !d.client_name) return;
+    run("INSERT INTO tanker_drops (tenant_id,trip_id,seq,place_id,place_name,lat,lng,radius_m,client_name,client_phone,litres) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+      t, id, i + 1, pl?.id ?? null, pl?.name ?? (d.place || null), pl?.lat ?? null, pl?.lng ?? null, pl?.radius_m ?? null, d.client_name || null, d.client_phone || null, d.litres ?? null);
+  });
   audit(t, by, "tanker_trip.create", `trip:${id}`, { tanker: tankerNo, auto: !by }); bump(t);
   return get("SELECT * FROM tanker_trips WHERE id=?", id)!;
 }
@@ -386,7 +565,9 @@ tankerTrack.post("/tanker-trips", requirePerm("stock.manage"), h((req) => view(c
 const repeatOf = (src: any) => ({ tanker_id: src.tanker_id ?? null, tanker_no: src.tanker_id ? null : src.tanker_no, driver_id: src.driver_id ?? null,
   driver_name: src.driver_id ? null : src.driver_name, driver_phone: src.driver_phone, from_place_id: src.from_place_id ?? null, from_place: src.from_place_id ? null : src.from_place,
   to_place_id: src.to_place_id ?? null, to_place: src.to_place_id ? null : src.to_place, client_name: src.client_name, client_phone: src.client_phone,
-  product: src.product, litres: src.litres, note: null });
+  product: src.product, litres: src.litres, note: null, fare: src.fare ?? null,
+  drops: all("SELECT place_id, place_name place, client_name, client_phone, litres FROM tanker_drops WHERE trip_id=? ORDER BY seq", src.id)
+    .map((d) => ({ place_id: d.place_id ?? null, place: d.place_id ? null : d.place, client_name: d.client_name, client_phone: d.client_phone, litres: d.litres })) });
 const livePlace = (t: number, id: number | null) => (id ? Boolean(get("SELECT id FROM tanker_places WHERE id=? AND tenant_id=? AND active=1", id, t)) : true);
 tankerTrack.post("/tanker-trips/:id/repeat", requirePerm("stock.manage"), h((req) => {
   const t = tid(req);
@@ -395,6 +576,66 @@ tankerTrack.post("/tanker-trips/:id/repeat", requirePerm("stock.manage"), h((req
   if (!livePlace(t, b.from_place_id)) { b.from_place_id = null; b.from_place = src.from_place; }
   if (!livePlace(t, b.to_place_id)) { b.to_place_id = null; b.to_place = src.to_place; }
   return view(createTrip(t, req.user!, b));
+}));
+
+/** the manager fills or corrects a trip's loading (seal, challan litres and photo), what was delivered, and the fare */
+const infoBody = z.object({ seal_no: z.string().trim().max(40).nullable().optional(), loaded_l: z.number().min(0).max(100000).nullable().optional(),
+  delivered_l: z.number().min(0).max(100000).nullable().optional(), fare: z.number().min(0).max(10_000_000).nullable().optional(), photo: photoField.optional() });
+tankerTrack.patch("/tanker-trips/:id/info", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req); const r = ownTrip(t, Number(req.params.id)); const b = parse(infoBody, req.body);
+  const photo = b.photo ? savePhoto(t, b.photo, "invoice", `tanker_trip:${r.id}`, req.user!.id) : null;
+  run(`UPDATE tanker_trips SET seal_no=?, loaded_l=?, delivered_l=?, fare=?, challan_photo_id=COALESCE(?, challan_photo_id), loaded_at=COALESCE(loaded_at, CASE WHEN ? THEN ? END) WHERE id=?`,
+    b.seal_no !== undefined ? (b.seal_no || null) : r.seal_no, b.loaded_l !== undefined ? b.loaded_l : r.loaded_l, b.delivered_l !== undefined ? b.delivered_l : r.delivered_l,
+    b.fare !== undefined ? b.fare : r.fare, photo, b.seal_no || b.loaded_l || photo ? 1 : 0, now(), r.id);
+  audit(t, req.user!, "tanker_trip.info", `trip:${r.id}`, { ...b, photo: photo ? `photo:${photo}` : undefined }); bump(t);
+  return view(get("SELECT * FROM tanker_trips WHERE id=?", r.id));
+}));
+/** what was dropped at a stop on the way (the manager's correction; the driver marks it from his link) */
+tankerTrack.patch("/tanker-trips/:id/drops/:dropId", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req); const r = ownTrip(t, Number(req.params.id));
+  const b = parse(z.object({ delivered_l: z.number().min(0).max(100000).nullable() }), req.body);
+  const d = get("SELECT * FROM tanker_drops WHERE id=? AND trip_id=?", Number(req.params.dropId), r.id);
+  if (!d) throw new AppError(404, "Stop nahi mila");
+  run("UPDATE tanker_drops SET delivered_l=?, done_at=COALESCE(done_at, ?), arrived_at=COALESCE(arrived_at, ?) WHERE id=?", b.delivered_l, now(), now(), d.id);
+  audit(t, req.user!, "tanker_drop.done", `trip:${r.id}`, { drop: d.id, litres: b.delivered_l }); bump(t);
+  return view(get("SELECT * FROM tanker_trips WHERE id=?", r.id));
+}));
+/* ---- road expenses: the driver sends them from his link (photo of the slip), the manager approves; an approved one can be
+ * booked in Expenses (pre-filled) — this module never writes the books itself ---- */
+const EXP_KINDS = ["toll", "food", "parking", "repair", "police", "loading", "other"] as const;
+const expBody = z.object({ kind: z.enum(EXP_KINDS), amount: z.number().positive().max(500_000), note: z.string().trim().max(120).optional().nullable(), photo: photoField.optional() });
+function addExpense(t: number, r: any, b: z.infer<typeof expBody>, byDriver: boolean, user: { id: number; name: string } | null) {
+  if (Number(get("SELECT COUNT(*) n FROM tanker_expenses WHERE trip_id=?", r.id)!.n) >= 40) throw new AppError(400, "Is trip par bohat kharche ho gaye");
+  const photo = b.photo ? savePhoto(t, b.photo, "receipt", null, user?.id ?? null) : null;
+  const id = run("INSERT INTO tanker_expenses (tenant_id,trip_id,kind,amount,note,photo_id,status,by_driver,decided_by,decided_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    t, r.id, b.kind, b.amount, b.note || null, photo, byDriver ? "pending" : "approved", byDriver ? 1 : 0, byDriver ? null : user?.name ?? null, byDriver ? null : now(), now()).id;
+  bump(t);
+  return id;
+}
+tankerTrack.post("/tanker-trips/:id/expense", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req); const r = ownTrip(t, Number(req.params.id));
+  const id = addExpense(t, r, parse(expBody, req.body), false, req.user!);
+  audit(t, req.user!, "tanker_expense.add", `trip:${r.id}`, { id });
+  return view(get("SELECT * FROM tanker_trips WHERE id=?", r.id));
+}));
+tankerTrack.post("/tanker-expenses/:id/:act(approve|reject)", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req);
+  const e = get("SELECT * FROM tanker_expenses WHERE id=? AND tenant_id=?", Number(req.params.id), t);
+  if (!e) throw new AppError(404, "Kharcha nahi mila");
+  if (e.expense_id) throw new AppError(400, "Yeh kharcha Expenses mein darj ho chuka hai");
+  run("UPDATE tanker_expenses SET status=?, decided_by=?, decided_at=? WHERE id=?", req.params.act === "approve" ? "approved" : "rejected", req.user!.name, now(), e.id);
+  audit(t, req.user!, `tanker_expense.${req.params.act}`, `trip:${e.trip_id}`, { id: e.id, amount: e.amount }); bump(t);
+  return get("SELECT * FROM tanker_expenses WHERE id=?", e.id);
+}));
+/** after the manager saved it in Expenses (from the pre-filled form): remember which expense it became */
+tankerTrack.post("/tanker-expenses/:id/booked", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req); const b = parse(z.object({ expense_id: z.number().int() }), req.body);
+  const e = get("SELECT * FROM tanker_expenses WHERE id=? AND tenant_id=?", Number(req.params.id), t);
+  if (!e) throw new AppError(404, "Kharcha nahi mila");
+  if (!get("SELECT id FROM expenses WHERE id=? AND tenant_id=?", b.expense_id, t)) throw new AppError(400, "Expense nahi mila");
+  run("UPDATE tanker_expenses SET expense_id=?, status='approved', decided_at=COALESCE(decided_at, ?), decided_by=COALESCE(decided_by, ?) WHERE id=?", b.expense_id, now(), req.user!.name, e.id);
+  bump(t);
+  return { ok: true };
 }));
 
 /** the usual routes, for one-click trips: per tanker, its most travelled from → to in the last 90 days (the latest trip of
@@ -456,6 +697,38 @@ const mapLink = (p: { lat: number; lng: number }) => `https://maps.google.com/?q
 
 const pt = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), acc: z.number().min(0).max(100000).optional().nullable(),
   speed: z.number().min(0).max(100).optional().nullable(), at: z.string().max(40).optional() });
+/** This route's usual road: the points of its last (up to) 5 finished trips, as segments. Needs 2 trips with a route. */
+const refCache = new Map<string, { at: number; segs: number[][] | null }>();
+function routeRef(t: number, from: number, to: number) {
+  const k = `${t}:${from}:${to}:${lastDone(t, from, to)}`, c = refCache.get(k);
+  if (refCache.size > 200) refCache.clear();
+  if (c && Date.now() - c.at < 15 * 60_000) return c.segs;
+  const segs: number[][] = []; let used = 0;
+  for (const x of all("SELECT id FROM tanker_trips WHERE tenant_id=? AND from_place_id=? AND to_place_id=? AND status='arrived' ORDER BY id DESC LIMIT 5", t, from, to)) {
+    const pts = all("SELECT lat, lng FROM tanker_pings WHERE trip_id=? AND (acc IS NULL OR acc <= 100) ORDER BY at, id LIMIT 3000", x.id);
+    if (pts.length < 5) continue;
+    used++;
+    const step = Math.max(1, Math.ceil(pts.length / 300));
+    const sm = pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
+    for (let i = 1; i < sm.length; i++) segs.push([Number(sm[i - 1].lat), Number(sm[i - 1].lng), Number(sm[i].lat), Number(sm[i].lng)]);
+  }
+  const v = used >= 2 ? segs : null;
+  refCache.set(k, { at: Date.now(), segs: v });
+  return v;
+}
+/** metres from a point to the nearest piece of a route (flat-earth maths is fine at these distances) */
+function distToRoute(segs: number[][], p: { lat: number; lng: number }) {
+  const ky = 110_540, kx = 111_320 * Math.cos((p.lat * Math.PI) / 180);
+  let best = Infinity;
+  for (const [a1, o1, a2, o2] of segs) {
+    const x1 = (o1 - p.lng) * kx, y1 = (a1 - p.lat) * ky, x2 = (o2 - p.lng) * kx, y2 = (a2 - p.lat) * ky;
+    const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
+    const u = l2 ? Math.max(0, Math.min(1, -(x1 * dx + y1 * dy) / l2)) : 0;
+    const d = Math.hypot(x1 + u * dx, y1 + u * dy);
+    if (d < best) best = d;
+  }
+  return best;
+}
 /** one or more points from the phone (it keeps them while offline and sends the pile later) */
 export function addPoints(r: any, points: z.infer<typeof pt>[], battery?: number | null) {
   const t = r.tenant_id as number, cfg = tankerCfg(t), places = placesOf(t);
@@ -465,6 +738,9 @@ export function addPoints(r: any, points: z.infer<typeof pt>[], battery?: number
   let movedAt: string | null = r.moved_at, km = Number(r.km) || 0, kept = 0, maxSpeed = Number(r.max_speed) || 0;
   let inPlace: number | null = r.in_place_id ?? null, arriveAt: string | null = null;
   const lastEvent = (kind: string) => get("SELECT at FROM tanker_events WHERE trip_id=? AND kind=? ORDER BY at DESC LIMIT 1", r.id, kind)?.at as string | undefined;
+  const drops = all("SELECT * FROM tanker_drops WHERE trip_id=? AND arrived_at IS NULL AND done_at IS NULL AND lat IS NOT NULL", r.id);
+  const ref = r.from_place_id && r.to_place_id ? routeRef(t, r.from_place_id, r.to_place_id) : null;
+  let offAt = r.off_route_at ? Date.parse(r.off_route_at) : 0;
   const sorted = points.map((p) => ({ ...p, ms: Math.min(nowMs, Math.max(createdMs, Date.parse(p.at ?? "") || nowMs)) })).sort((a, b) => a.ms - b.ms);
   for (const p of sorted) {
     if (p.acc != null && p.acc > 2000) continue; // a cell-tower guess kilometres off — not a position
@@ -502,6 +778,24 @@ export function addPoints(r: any, points: z.infer<typeof pt>[], battery?: number
       inPlace = pl?.id ?? null;
     }
     if (pl && r.to_place_id && pl.id === r.to_place_id && !arriveAt) arriveAt = at;
+    // a stop on the way reached (multi-drop)
+    for (const d of drops) if (!d.arrived_at && distM(d, p) <= (Number(d.radius_m) || 300)) {
+      d.arrived_at = at;
+      run("UPDATE tanker_drops SET arrived_at=? WHERE id=?", at, d.id);
+      notify(t, staff(t, ["admin", "manager"]), { type: "tanker_drop", data: { trip_id: r.id }, whatsapp: false,
+        title: `📍 ${who(r)} stop ${d.seq} par pohancha — ${d.place_name ?? d.client_name ?? ""}`, body: d.litres ? `Yahan ${Number(d.litres).toLocaleString("en-PK")} L utarne hain.` : "" }).catch(() => {});
+    }
+    // off the usual road: far from every point of this route's past trips, and not at a saved place
+    if (ref && good && !pl && p.ms - offAt >= 30 * 60_000) {
+      const off = distToRoute(ref, p);
+      if (off > cfg.offRouteKm * 1000) {
+        offAt = p.ms;
+        event(r, "off_route", at, Math.round(off / 100) / 10, p, null);
+        run("UPDATE tanker_trips SET off_route_at=? WHERE id=?", at, r.id);
+        alertAll(t, { type: "tanker_off_route", title: `↪️ ${who(r)} apne aam raste se ${(off / 1000).toFixed(1)} km hat gaya`, body: `${r.from_place ?? ""} → ${r.to_place ?? ""}. Location: ${mapLink(p)}`,
+          dedupe_key: `tanker-off-${r.id}-${at.slice(0, 15)}` }, { trip_id: r.id });
+      }
+    }
     // stops: a halt of 5+ minutes is kept when the tanker moves on
     if (!moved || distM(moved, p) >= MOVE_M) {
       if (moved && movedAt && last && p.ms - Date.parse(movedAt) >= 0) {
@@ -529,6 +823,34 @@ export function addPoints(r: any, points: z.infer<typeof pt>[], battery?: number
   return kept;
 }
 
+/** A tanker received at the pump (Tanks & Stock): tie it to its trip (the one passed, or this tanker's latest trip of the
+ *  last 36 hours), compare the seal numbers, and flag a trip that lost fuel against its challan. Never throws. */
+export function linkDelivery(t: number, deliveryId: number, tripId?: number | null) {
+  try {
+    if (!tankersModuleOn(t)) return null;
+    const d = get("SELECT * FROM deliveries WHERE id=?", deliveryId);
+    if (!d) return null;
+    let r = tripId ? get("SELECT * FROM tanker_trips WHERE id=? AND tenant_id=?", tripId, t) : null;
+    if (!r && d.tanker_no) r = get(`SELECT * FROM tanker_trips WHERE tenant_id=? AND REPLACE(REPLACE(REPLACE(UPPER(tanker_no),'-',''),' ',''),'/','')=? AND status IN ('arrived','running')
+        AND delivery_id IS NULL AND COALESCE(arrived_at, last_at, created_at) >= ? ORDER BY id DESC LIMIT 1`, t, normNo(d.tanker_no), new Date(Date.now() - 36 * 3600_000).toISOString());
+    if (!r) return null;
+    run("UPDATE tanker_trips SET delivery_id=? WHERE id=?", d.id, r.id);
+    run("UPDATE deliveries SET trip_id=? WHERE id=?", r.id, d.id);
+    if (r.seal_no && d.seal_no && normNo(r.seal_no) !== normNo(d.seal_no)) {
+      event(r, "seal_mismatch", now(), null, null, `${r.seal_no} ≠ ${d.seal_no}`);
+      const a = createAlert(t, { type: "tanker_seal", severity: "critical", title: `🔓 ${who(r)}: seal number nahi mila!`,
+        body: `Depot par seal ${r.seal_no}, pump par ${d.seal_no}. Raste mein seal khola gaya ho sakta hai — rasta aur stops dekhein.`, dedupe_key: `tanker-seal-${r.id}-${d.id}` });
+      if (a) notify(t, staff(t, ["admin", "manager"]), { type: "tanker_seal", data: { trip_id: r.id }, whatsapp: false, title: `🔓 ${who(r)}: seal number nahi mila!`, body: `Depot ${r.seal_no} · pump ${d.seal_no}` }).catch(() => {});
+    }
+    const m = moneyOf(get("SELECT * FROM tanker_trips WHERE id=?", r.id));
+    if (r.loaded_l && m.loss_l != null && m.loss_l > Math.max(20, Number(r.loaded_l) * 0.003))
+      alertAll(t, { type: "tanker_loss", title: `⛽ ${who(r)}: challan se ${Math.round(m.loss_l).toLocaleString("en-PK")} L kam pohancha${m.loss_rs ? ` (Rs ${m.loss_rs.toLocaleString("en-PK")})` : ""}`,
+        body: `Challan ${Number(r.loaded_l).toLocaleString("en-PK")} L, pump par ${Number(m.delivered_l).toLocaleString("en-PK")} L.`, dedupe_key: `tanker-loss-${r.id}-${d.id}` }, { trip_id: r.id });
+    bump(t);
+    return r.id as number;
+  } catch { return null; }
+}
+
 /* ---------------- the driver's link (no login) ---------------- */
 const byToken = (token: string) => {
   const r = token.length >= 16 ? get("SELECT * FROM tanker_trips WHERE token=?", token) : null;
@@ -539,7 +861,46 @@ const byToken = (token: string) => {
 const driverView = (r: any) => ({
   tanker_no: r.tanker_no, driver_name: r.driver_name, from_place: r.from_place, to_place: r.to_place, product: r.product, litres: r.litres,
   status: r.status, started_at: r.started_at, last_at: r.last_at, pump: get("SELECT name FROM tenants WHERE id=?", r.tenant_id)?.name ?? "",
+  seal_no: r.seal_no, loaded_l: r.loaded_l, has_challan: Boolean(r.challan_photo_id),
+  drops: all("SELECT id, seq, place_name, client_name, litres, delivered_l, arrived_at, done_at FROM tanker_drops WHERE trip_id=? ORDER BY seq", r.id),
+  expenses: all("SELECT id, kind, amount, note, status, created_at FROM tanker_expenses WHERE trip_id=? ORDER BY id", r.id),
 });
+const openTrip = (r: any) => { if (r.status !== "planned" && r.status !== "running") throw new AppError(400, "Yeh trip band ho chuka hai"); };
+/** depot loading from the driver: seal number, litres on the challan, photo of the challan */
+tankerTrackPublic.post("/track/:token/loading", h((req) => {
+  const r = byToken(req.params.token); openTrip(r);
+  const b = parse(z.object({ seal_no: z.string().trim().max(40).optional().nullable(), loaded_l: z.number().min(0).max(100000).optional().nullable(), photo: photoField.optional() }), req.body);
+  if (!b.seal_no && b.loaded_l == null && !b.photo) throw new AppError(400, "Seal number, litre ya challan ki photo — kam se kam ek");
+  const photo = b.photo ? savePhoto(r.tenant_id, b.photo, "invoice", `tanker_trip:${r.id}`) : null;
+  run("UPDATE tanker_trips SET seal_no=COALESCE(?, seal_no), loaded_l=COALESCE(?, loaded_l), challan_photo_id=COALESCE(?, challan_photo_id), loaded_at=COALESCE(loaded_at, ?) WHERE id=?",
+    b.seal_no || null, b.loaded_l ?? null, photo, now(), r.id);
+  const x = get("SELECT * FROM tanker_trips WHERE id=?", r.id)!;
+  notify(r.tenant_id, staff(r.tenant_id, ["admin", "manager"]), { type: "tanker_loading", data: { trip_id: r.id }, whatsapp: false,
+    title: `📦 ${who(r)} load ho gaya`, body: [x.seal_no ? `Seal: ${x.seal_no}` : "", x.loaded_l ? `${Number(x.loaded_l).toLocaleString("en-PK")} L` : "", x.challan_photo_id ? "challan ki photo aa gayi" : ""].filter(Boolean).join(" · ") }).catch(() => {});
+  bump(r.tenant_id);
+  return driverView(x);
+}));
+/** a road expense from the driver (toll, food …) with the slip's photo — waits for the manager's OK */
+tankerTrackPublic.post("/track/:token/expense", h((req) => {
+  const r = byToken(req.params.token);
+  if (r.status === "cancelled") throw new AppError(400, "Yeh trip cancel ho chuka hai");
+  if (r.status === "arrived" && Date.now() - Date.parse(r.arrived_at ?? r.created_at) > 2 * 86_400_000) throw new AppError(400, "Trip ko 2 din se zyada ho gaye — manager ko batayein");
+  const b = parse(expBody, req.body);
+  addExpense(r.tenant_id, r, b, true, null);
+  notify(r.tenant_id, staff(r.tenant_id, ["admin", "manager"]), { type: "tanker_expense", data: { trip_id: r.id }, whatsapp: false,
+    title: `🧾 ${who(r)}: ${b.kind} Rs ${Math.round(b.amount).toLocaleString("en-PK")} — manzoori chahiye`, body: b.note ?? "" }).catch(() => {});
+  return driverView(get("SELECT * FROM tanker_trips WHERE id=?", r.id));
+}));
+/** the driver marks a stop on the way done, with the litres dropped there */
+tankerTrackPublic.post("/track/:token/drop/:dropId", h((req) => {
+  const r = byToken(req.params.token); openTrip(r);
+  const b = parse(z.object({ delivered_l: z.number().min(0).max(100000).optional().nullable() }), req.body);
+  const d = get("SELECT * FROM tanker_drops WHERE id=? AND trip_id=?", Number(req.params.dropId), r.id);
+  if (!d) throw new AppError(404, "Stop nahi mila");
+  run("UPDATE tanker_drops SET delivered_l=COALESCE(?, delivered_l), done_at=?, arrived_at=COALESCE(arrived_at, ?) WHERE id=?", b.delivered_l ?? null, now(), now(), d.id);
+  bump(r.tenant_id);
+  return driverView(get("SELECT * FROM tanker_trips WHERE id=?", r.id));
+}));
 tankerTrackPublic.get("/track/:token", h((req) => driverView(byToken(req.params.token))));
 
 tankerTrackPublic.post("/track/:token/start", h((req) => {
@@ -601,6 +962,29 @@ export async function tankerWatch(t: number) {
       if (alertAll(t, { type: "tanker_battery", title: `🔋 ${who(r)}: phone ki battery ${Math.round(r.battery)}%`, body: "Phone band hone wala hai — driver ko call karein, charger lagwayein.",
         dedupe_key: `tanker-batt-${r.id}-${pkDay(nowMs)}-${Math.floor(pkHour(nowMs) / 6)}` }, { trip_id: r.id })) n++;
     }
+    // much later than this route usually takes
+    if (!r.late_notified && r.from_place_id && r.to_place_id && r.started_at) {
+      const usual = usualMinutes(t, r.from_place_id, r.to_place_id);
+      const el = (nowMs - Date.parse(r.started_at)) / 60_000;
+      if (usual && el > usual * (1 + cfg.lateFactor / 100) && el - usual >= 20) {
+        run("UPDATE tanker_trips SET late_notified=1 WHERE id=?", r.id);
+        event(r, "late", now(), Math.round(el - usual), r.last_lat != null ? { lat: r.last_lat, lng: r.last_lng } : null, null);
+        if (alertAll(t, { type: "tanker_late", title: `🐢 ${who(r)}: aam se ${Math.round(el - usual)} min zyada lag gaye`,
+          body: `${r.from_place ?? ""} → ${r.to_place ?? ""} aam tor par ~${usual} min, abhi ${Math.round(el)} min.${r.last_lat != null ? ` Location: ${mapLink({ lat: r.last_lat, lng: r.last_lng })}` : ""}`,
+          dedupe_key: `tanker-late-${r.id}` }, { trip_id: r.id })) n++;
+      }
+    }
+    // GPS device: engine running while the tanker stands — diesel burnt for nothing
+    if (r.tanker_id && r.moved_at && nowMs - Date.parse(r.moved_at) > cfg.idleMin * 60_000) {
+      const tk = get("SELECT device_imei, ignition, tracker_seen FROM tankers WHERE id=?", r.tanker_id);
+      if (tk?.device_imei && tk.ignition === 1 && tk.tracker_seen && nowMs - Date.parse(tk.tracker_seen) < 15 * 60_000) {
+        const mins = Math.round((nowMs - Date.parse(r.moved_at)) / 60_000);
+        if (!get("SELECT id FROM tanker_events WHERE trip_id=? AND kind='idle' AND at=?", r.id, r.moved_at)) event(r, "idle", r.moved_at, mins, { lat: r.moved_lat, lng: r.moved_lng }, null);
+        else run("UPDATE tanker_events SET value=? WHERE trip_id=? AND kind='idle' AND at=?", mins, r.id, r.moved_at);
+        if (alertAll(t, { type: "tanker_idle", title: `⛽ ${who(r)}: ${mins} min se khara hai aur engine chal raha hai`, body: "Diesel zaya ho raha hai — driver ko engine band karne ka kahein.",
+          dedupe_key: `tanker-idle-${r.id}-${r.moved_at}` }, { trip_id: r.id })) n++;
+      }
+    }
     // the client's "30 min mein" message, once
     const eta = etaOf(r).eta_min;
     if (r.client_phone && !r.eta_notified && eta != null && eta <= cfg.etaNotify) {
@@ -623,6 +1007,53 @@ export async function tankerWatch(t: number) {
     }
   }
   return n;
+}
+
+/** tanker_daily (morning): papers running out (tanker fitness / route permit / insurance, driver licence) and service
+ *  items due by km — one alert each when it gets close and one more when it is overdue. */
+export function tankerDaily(t: number) {
+  if (!tankersModuleOn(t)) return 0;
+  const cfg = tankerCfg(t);
+  const tankers = all("SELECT id, number, fitness_expiry, permit_expiry, insurance_expiry FROM tankers WHERE tenant_id=? AND active=1", t).map((x) => ({ ...x, km_total: trackedKm(t, x as any) }));
+  const drivers = all("SELECT id, name, licence_expiry FROM drivers WHERE tenant_id=? AND active=1", t);
+  let n = 0;
+  for (const d of docsDue(t, tankers, drivers, cfg.docsDays)) {
+    const when = d.days < 0 ? `${-d.days} din pehle khatam ho chuka` : d.days === 0 ? "aaj khatam" : `${d.days} din mein khatam`;
+    if (alertAll(t, { type: "tanker_docs", title: `📄 ${d.who}: ${d.what} ${when} (${d.date})`, body: "Waqt par renew karwayein — Tanker tracking → Settings → Tanker aur driver.",
+      dedupe_key: `tanker-doc-${d.key}-${d.date}-${d.days < 0 ? "x" : "s"}` }, {})) n++;
+  }
+  for (const m of maintOf(t, tankers)) {
+    const soon = Math.max(200, Number(m.every_km) * 0.05);
+    if (m.left_km > soon) continue;
+    if (alertAll(t, { type: "tanker_service", title: `🔧 ${m.tanker_no}: ${m.item} ka waqt — ${m.left_km < 0 ? `${-m.left_km} km upar ho gaye` : `${m.left_km} km baqi`}`,
+      body: `Har ${Number(m.every_km).toLocaleString("en-PK")} km. Ho jaye to Settings → Maintenance mein "Ho gaya" dabayein.`, dedupe_key: `tanker-maint-${m.id}-${m.done_km}-${m.left_km < 0 ? "x" : "s"}` }, {})) n++;
+  }
+  return n;
+}
+
+/** The evening WhatsApp for the owner: today's trips, km, flags, fuel lost, expenses waiting. Null when nothing happened. */
+export function tankerDaySummary(t: number): string | null {
+  if (!tankersModuleOn(t) || !tankerCfg(t).summary) return null;
+  const day = pkDay(Date.now()), from = new Date(Date.parse(`${day}T00:00:00+05:00`)).toISOString();
+  const trips = all(`SELECT * FROM tanker_trips WHERE tenant_id=? AND status<>'cancelled' AND (COALESCE(started_at, created_at) >= ? OR arrived_at >= ? OR status='running')`, t, from, from);
+  const ev = all("SELECT kind, COUNT(*) n FROM tanker_events WHERE tenant_id=? AND at >= ? GROUP BY kind", t, from).reduce((a: Record<string, number>, x) => { a[x.kind as string] = Number(x.n); return a; }, {});
+  if (!trips.length && !Object.keys(ev).length) return null;
+  const arrived = trips.filter((x) => x.status === "arrived" && x.arrived_at >= from);
+  let lossL = 0, lossRs = 0;
+  for (const x of arrived) { const m = moneyOf(x); if (m.loss_l && m.loss_l > 0) { lossL += m.loss_l; lossRs += m.loss_rs ?? 0; } }
+  const pend = Number(get("SELECT COUNT(*) n FROM tanker_expenses WHERE tenant_id=? AND status='pending'", t)!.n);
+  const pump = get("SELECT name FROM tenants WHERE id=?", t)?.name ?? "";
+  const flag = (k: string, label: string) => (ev[k] ? `${label}: ${ev[k]}` : "");
+  const flags = [flag("unknown_stop", "⏸ Anjaan stop"), flag("off_route", "↪️ Raste se hate"), flag("late", "🐢 Der"), flag("overspeed", "🏎 Over-speed"), flag("night", "🌙 Raat"),
+    flag("seal_mismatch", "🔓 Seal"), flag("idle", "⛽ Engine khara"), flag("no_trip", "🚫 Bina trip")].filter(Boolean);
+  const base = (config.publicUrl || "").replace(/\/$/, "");
+  return [`🚚 ${pump} — tanker khulasa ${day}`,
+    `✅ Pohanche: ${arrived.length} · 🛣 Raste mein: ${trips.filter((x) => x.status === "running" || x.status === "planned").length}`,
+    `📏 Kul safar: ${Math.round(trips.reduce((a, x) => a + (Number(x.km) || 0), 0))} km`,
+    flags.length ? `⚠️ ${flags.join(" · ")}` : "👍 Koi alert nahi",
+    lossL > 0 ? `⛽ Challan se kam: ${Math.round(lossL)} L${lossRs ? ` (Rs ${Math.round(lossRs).toLocaleString("en-PK")})` : ""}` : "",
+    pend ? `🧾 Manzoori ke liye kharche: ${pend}` : "",
+    base ? `Tafseel: ${base}/tankers` : ""].filter(Boolean).join("\n");
 }
 
 /** tanker_cleanup (daily): location points of trips closed more than N days ago are cleared; the trip, its stops,
