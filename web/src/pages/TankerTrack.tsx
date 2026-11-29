@@ -1,77 +1,258 @@
 /**
- * Tanker tracking (manager / CEO): every running tanker on a map, its route, last seen, speed and km.
- * A trip is made here; the driver gets a link (no login) and his phone sends the location about once a minute.
+ * Tanker tracking (manager / CEO): every running tanker on a map (updated the moment a location comes), its route with
+ * stops and replay, ETA, depot wait, flags (over-speed, night, unknown stop), saved places, a report with the driver
+ * scorecard and idle tankers, and the settings. A trip is made here; the driver gets a link or uses the Traccar app.
  */
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, useApi } from "../lib/api";
 import { Empty, Field, Loading, Modal, PageHeader, useAction, useToast } from "../components/ui";
 import { PRODUCTS, activeProducts, num } from "../lib/format";
 import { Ur } from "../components/VoiceShell";
 import { TANKER_STATE as STATE } from "../components/tankerState";
+import { useTankerLive } from "../components/useTankerLive";
 const TankerMap = lazy(() => import("../components/TankerMap"));
 
 const ago = (min: number | null) => (min == null ? "—" : min < 1 ? "abhi" : min < 60 ? `${min} min pehle` : `${Math.floor(min / 60)} ghante ${min % 60} min pehle`);
 const tm = (s?: string | null) => (s ? new Date(s).toLocaleString("en-PK", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+const hm = (s?: string | null) => (s ? new Date(s).toLocaleTimeString("en-PK", { hour: "2-digit", minute: "2-digit" }) : "—");
 const linkOf = (token: string) => `${window.location.origin}/t/${token}`;
-const dur = (a?: string | null, b?: string | null) => { if (!a || !b) return "—"; const m = Math.round((Date.parse(b) - Date.parse(a)) / 60_000); return `${Math.floor(m / 60)}h ${m % 60}m`; };
+const clientLinkOf = (token: string) => `${window.location.origin}/c/${token}`;
+const mins = (m: number | null | undefined) => (m == null ? "—" : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`);
+const dur = (a?: string | null, b?: string | null) => (!a || !b ? "—" : mins((Date.parse(b) - Date.parse(a)) / 60_000));
+const KIND: Record<string, string> = { depot: "🏭 Depot", pump: "⛽ Apna pump", client: "🏢 Client", other: "📍 Doosri" };
+const EV: Record<string, string> = { overspeed: "🏎 Over-speed", night: "🌙 Raat ko", unknown_stop: "⏸ Anjaan stop", low_battery: "🔋 Battery kam", no_trip: "🚫 Bina trip" };
+const pkToday = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
+const daysAgo = (n: number) => new Date(Date.now() + 5 * 3600_000 - n * 86_400_000).toISOString().slice(0, 10);
 
 export default function TankerTrack() {
-  const { data, reload } = useApi<any>("/tanker-trips", 30_000);
+  const { data, reload } = useApi<any>("/tanker-trips");
+  const live = useTankerLive();
   const [sel, setSel] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [link, setLink] = useState<any>(null);
-  const [tab, setTab] = useState<"live" | "done">("live");
-  const route = useApi<any>(sel ? `/tanker-trips/${sel}` : null, 60_000);
+  const [tab, setTab] = useState<"live" | "done" | "report" | "places" | "settings">("live");
+  const route = useApi<any>(sel ? `/tanker-trips/${sel}` : null);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [pick, setPick] = useState<{ lat: number; lng: number } | null>(null);
+  const [picking, setPicking] = useState(false);
   const { run, busy } = useAction();
+  // a trip opened / closed → the lists; a new point on the chosen trip → its route
+  const activeIds = (live?.active ?? []).map((x) => `${x.id}:${x.status}`).join(",");
+  useEffect(() => { if (live) reload(); }, [activeIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (sel && cursor == null) route.reload(); }, [live?.version]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setCursor(null); }, [sel]);
   const act = (id: number, a: "arrive" | "cancel") => run(() => api(`/tanker-trips/${id}/${a}`, { body: {} }), a === "arrive" ? "Trip band — pohanch gaya" : "Trip cancel").then(reload);
   if (!data) return <Loading />;
-  const list = tab === "live" ? data.active : data.done;
+  const active: any[] = live?.active ?? data.active;
+  const list = tab === "live" ? active : data.done;
+  const tabs = [["live", `Chal rahe (${active.length})`], ["done", "Mukammal"], ["report", "📊 Report"], ["places", `📍 Jagahen (${data.places.length})`], ["settings", "⚙️ Settings"]] as const;
   return (
     <div className="space-y-4">
-      <PageHeader title="Tanker tracking" subtitle="Driver ke phone se tanker ki location — naqsha, rasta aur alerts"
+      <PageHeader title="Tanker tracking" subtitle="Naqsha, rasta, ETA, stops aur alerts — driver ke phone se, foran update"
         actions={<button className="btn-primary" onClick={() => setAdding(true)}>＋ Naya trip · <Ur>نیا ٹرپ</Ur></button>} />
-      <Suspense fallback={<div className="h-[360px] rounded-xl bg-slate-100 sm:h-[440px]" />}><TankerMap trips={data.active} route={route.data} sel={sel} onSel={setSel} /></Suspense>
-      <div className="flex gap-2">{([["live", `Chal rahe (${data.active.length})`], ["done", "Mukammal trips"]] as const).map(([k, l]) => (
+      <Suspense fallback={<div className="h-[360px] rounded-xl bg-slate-100 sm:h-[440px]" />}>
+        <TankerMap trips={active} route={route.data} sel={sel} onSel={setSel} places={data.places} cursor={cursor}
+          onPick={tab === "places" && picking ? (p) => { setPick(p); setPicking(false); } : undefined} picked={tab === "places" ? pick : null} />
+      </Suspense>
+      {sel && route.data && <RoutePanel r={route.data} cursor={cursor} setCursor={setCursor} onClose={() => setSel(null)} />}
+      <div className="flex flex-wrap gap-2">{tabs.map(([k, l]) => (
         <button key={k} onClick={() => setTab(k)} className={`rounded-full px-3 py-1.5 text-sm font-semibold ${tab === k ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-600"}`}>{l}</button>))}</div>
-      {!list.length ? <Empty>{tab === "live" ? "Koi trip nahi chal raha. ＋ Naya trip se shuru karein." : "Abhi koi mukammal trip nahi."}</Empty> : (
-        <div className="grid gap-3 md:grid-cols-2">
-          {list.map((r: any) => { const s = STATE[r.state] ?? STATE.planned; return (
-            <div key={r.id} className={`card p-4 ${sel === r.id ? "ring-2 ring-brand-500" : ""}`}>
-              <div className="flex items-start justify-between gap-2">
-                <button className="min-w-0 text-left" onClick={() => setSel(sel === r.id ? null : r.id)}>
-                  <div className="text-lg font-bold">🚚 {r.tanker_no}</div>
-                  <div className="text-sm text-slate-600">{r.driver_name ?? "—"}{r.driver_phone ? ` · ${r.driver_phone}` : ""}{data.tankers.some((t: any) => t.tracker_code && (t.id === r.tanker_id || t.number === r.tanker_no)) ? <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800">📱 Traccar</span> : null}</div>
-                </button>
-                <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${s.cls}`}>{s.label}{r.stopped_min ? ` · ${r.stopped_min} min` : ""}</span>
-              </div>
-              <div className="mt-2 text-sm"><b>{r.from_place || "—"}</b> → <b>{r.to_place || "—"}</b>{r.product ? ` · ${PRODUCTS[r.product] ?? r.product}` : ""}{r.litres ? ` · ${num(r.litres)} L` : ""}</div>
-              <div className="mt-1 grid grid-cols-2 gap-x-3 text-xs text-slate-600 sm:grid-cols-4">
-                <span>Aakhri location: <b className="text-slate-800">{ago(r.minutes_since)}</b></span>
-                <span>Raftaar: <b className="text-slate-800">{r.last_speed != null ? `${Math.round(r.last_speed * 3.6)} km/h` : "—"}</b></span>
-                <span>Safar: <b className="text-slate-800">{num(r.km, 1)} km</b></span>
-                <span>{r.status === "arrived" || r.status === "cancelled" ? <>Waqt: <b className="text-slate-800">{dur(r.started_at ?? r.created_at, r.arrived_at)}</b></> : <>Shuru: <b className="text-slate-800">{tm(r.started_at)}</b></>}</span>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button className="btn-secondary !py-1.5 text-sm" onClick={() => setSel(r.id)}>🗺 Rasta</button>
-                {r.last_lat != null && <a className="btn-secondary !py-1.5 text-sm" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${r.last_lat},${r.last_lng}`}>📍 Google Maps</a>}
-                {(r.status === "planned" || r.status === "running") && <>
-                  <button className="btn-secondary !py-1.5 text-sm" onClick={() => setLink(r)}>🔗 Driver link</button>
-                  <button className="btn-primary !py-1.5 text-sm" disabled={busy} onClick={() => act(r.id, "arrive")}>✅ Pohanch gaya</button>
-                  <button className="btn-secondary !py-1.5 text-sm text-rose-700" disabled={busy} onClick={() => act(r.id, "cancel")}>Cancel</button>
-                </>}
-              </div>
-            </div>); })}
-        </div>)}
-      <p className="text-xs text-slate-500">Link wala tareeqa: location tab tak jati hai jab tak driver ke phone par page khula ho. Background mein (phone lock / app band) chalane ke liye neeche <b>📱 Traccar app</b> lagayein. 1 ghanta ek jagah ruka rahe ya 30 min location na aaye to Alerts aur bell par khabar aati hai.</p>
-      <TraccarSetup tankers={data.tankers} onChange={reload} />
+      {tab === "report" ? <Report /> : tab === "places" ? <Places data={data} reload={reload} pick={pick} setPick={setPick} picking={picking} setPicking={setPicking} />
+        : tab === "settings" ? <Settings s={data.settings} onSaved={reload} /> : <>
+        {tab === "live" && data.idle?.length > 0 && <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">😴 Khaali tankers ({data.settings.idleDays}+ din se koi trip nahi): {data.idle.map((x: any) => `${x.number}${x.idle_days != null ? ` (${x.idle_days} din)` : " (kabhi nahi)"}`).join(", ")}</p>}
+        {!list.length ? <Empty>{tab === "live" ? "Koi trip nahi chal raha. ＋ Naya trip se shuru karein." : "Abhi koi mukammal trip nahi."}</Empty> : (
+          <div className="grid gap-3 md:grid-cols-2">
+            {list.map((r: any) => <TripCard key={r.id} r={r} sel={sel === r.id} traccar={data.tankers.some((t: any) => t.tracker_code && (t.id === r.tanker_id || t.number === r.tanker_no))}
+              places={data.places} busy={busy} onSel={() => setSel(sel === r.id ? null : r.id)} onLink={() => setLink(r)} onAct={(a) => act(r.id, a)} />)}
+          </div>)}
+        <p className="text-xs text-slate-500">Link wala tareeqa: location tab tak jati hai jab tak driver ke phone par page khula ho. Background ke liye <b>📱 Traccar app</b>. Alerts: anjaan jagah {data.settings.stopMin}+ min ruka, 30 min location band, over-speed ({data.settings.speed} km/h), raat ({data.settings.nightFrom}:00–{data.settings.nightTo}:00), battery kam, bina trip ke chalna.</p>
+        <TraccarSetup tankers={data.tankers} onChange={reload} />
+      </>}
       {adding && <NewTrip data={data} onClose={() => setAdding(false)} onDone={(r) => { setAdding(false); reload(); setLink(r); }} />}
       {link && <LinkBox trip={link} onClose={() => setLink(null)} />}
     </div>
   );
 }
 
+function TripCard({ r, sel, traccar, places, busy, onSel, onLink, onAct }: { r: any; sel: boolean; traccar: boolean; places: any[]; busy: boolean; onSel: () => void; onLink: () => void; onAct: (a: "arrive" | "cancel") => void }) {
+  const s = STATE[r.state] ?? STATE.planned;
+  const open = r.status === "planned" || r.status === "running";
+  const toPump = r.to_place_id && places.find((p) => p.id === r.to_place_id)?.kind === "pump";
+  return (
+    <div className={`card p-4 ${sel ? "ring-2 ring-brand-500" : ""}`}>
+      <div className="flex items-start justify-between gap-2">
+        <button className="min-w-0 text-left" onClick={onSel}>
+          <div className="text-lg font-bold">🚚 {r.tanker_no}</div>
+          <div className="text-sm text-slate-600">{r.driver_name ?? "—"}{r.driver_phone ? ` · ${r.driver_phone}` : ""}
+            {traccar && <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800">📱 Traccar</span>}
+            {r.battery != null && <span className={`ml-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${r.battery < 20 ? "bg-rose-100 text-rose-700" : "bg-slate-100 text-slate-600"}`}>🔋 {Math.round(r.battery)}%</span>}</div>
+        </button>
+        <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${s.cls}`}>{s.label}{r.stopped_min ? ` · ${r.stopped_min} min` : ""}{r.arrived_auto ? " (khud)" : ""}</span>
+      </div>
+      <div className="mt-2 text-sm"><b>{r.from_place || "—"}</b> → <b>{r.to_place || "—"}</b>{r.product ? ` · ${PRODUCTS[r.product] ?? r.product}` : ""}{r.litres ? ` · ${num(r.litres)} L` : ""}</div>
+      {r.status === "running" && (r.eta_min != null || r.at_place) && <div className="mt-1 flex flex-wrap gap-2 text-xs">
+        {r.eta_min != null && <span className="rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-800">⏱ {r.eta_min === 0 ? "Pohanchne wala" : `~${mins(r.eta_min)} mein`} · {r.left_km} km baqi</span>}
+        {r.at_place && <span className="rounded-full bg-violet-50 px-2 py-0.5 font-semibold text-violet-800">{KIND[r.at_place.kind]?.split(" ")[0]} {r.at_place.name} par</span>}</div>}
+      <div className="mt-1 grid grid-cols-2 gap-x-3 text-xs text-slate-600 sm:grid-cols-4">
+        <span>Aakhri location: <b className="text-slate-800">{ago(r.minutes_since)}</b></span>
+        <span>Raftaar: <b className="text-slate-800">{r.last_speed != null ? `${Math.round(r.last_speed * 3.6)} km/h` : "—"}</b></span>
+        <span>Safar: <b className="text-slate-800">{num(r.km, 1)} km</b></span>
+        <span>{open ? <>Shuru: <b className="text-slate-800">{tm(r.started_at)}</b></> : <>Waqt: <b className="text-slate-800">{dur(r.started_at ?? r.created_at, r.arrived_at)}</b></>}</span>
+        {r.depot_wait_min > 0 && <span>Depot par: <b className="text-slate-800">{mins(r.depot_wait_min)}</b></span>}
+        {r.max_speed > 0 && <span>Tez tareen: <b className="text-slate-800">{Math.round(r.max_speed * 3.6)} km/h</b></span>}
+      </div>
+      {Object.keys(r.flags ?? {}).length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{Object.entries(r.flags).map(([k, n]) => (
+        <span key={k} className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">{EV[k] ?? k} × {n as number}</span>))}</div>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn-secondary !py-1.5 text-sm" onClick={onSel}>🗺 Rasta / replay</button>
+        {r.last_lat != null && <a className="btn-secondary !py-1.5 text-sm" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${r.last_lat},${r.last_lng}`}>📍 Google Maps</a>}
+        {open && <>
+          <button className="btn-secondary !py-1.5 text-sm" onClick={onLink}>🔗 Links</button>
+          <button className="btn-primary !py-1.5 text-sm" disabled={busy} onClick={() => onAct("arrive")}>✅ Pohanch gaya</button>
+          <button className="btn-secondary !py-1.5 text-sm text-rose-700" disabled={busy} onClick={() => onAct("cancel")}>Cancel</button>
+        </>}
+        {r.status === "arrived" && toPump && <Link className="btn-primary !bg-emerald-600 !py-1.5 text-sm"
+          to={`/stock?receive=1&tanker=${encodeURIComponent(r.tanker_no)}${r.litres ? `&litres=${r.litres}` : ""}${r.product ? `&product=${r.product}` : ""}`}>⛽ Tanker receive karein</Link>}
+      </div>
+    </div>
+  );
+}
+
+/** The chosen trip: replay slider, stops (unknown ones in red), places visited, events. */
+function RoutePanel({ r, cursor, setCursor, onClose }: { r: any; cursor: number | null; setCursor: (n: number | null) => void; onClose: () => void }) {
+  const pts: any[] = r.points ?? [];
+  const [play, setPlay] = useState(false);
+  const timer = useRef<number | null>(null);
+  useEffect(() => {
+    if (!play) return;
+    timer.current = window.setInterval(() => setCursor(((c: number | null) => { const n = (c ?? 0) + 1; if (n >= pts.length - 1) { setPlay(false); return pts.length - 1; } return n; }) as any), 250);
+    return () => { if (timer.current) clearInterval(timer.current); };
+  }, [play, pts.length, setCursor]);
+  const cur = cursor != null ? pts[cursor] : null;
+  return (
+    <div className="card space-y-3 p-4">
+      <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">🗺 {r.trip.tanker_no} — rasta · {pts.length} points · {num(r.trip.km, 1)} km</h3><button className="text-sm text-slate-500 underline" onClick={onClose}>Band</button></div>
+      {pts.length > 1 ? <div className="flex flex-wrap items-center gap-3">
+        <button className="btn-secondary !py-1 text-sm" onClick={() => { if (cursor == null || cursor >= pts.length - 1) setCursor(0); setPlay(!play); }}>{play ? "⏸ Ruko" : "▶ Replay"}</button>
+        <input type="range" min={0} max={pts.length - 1} value={cursor ?? pts.length - 1} onChange={(e) => { setPlay(false); setCursor(Number(e.target.value)); }} className="min-w-[12rem] flex-1" aria-label="Replay" />
+        <span className="text-sm tabular-nums text-slate-600">{cur ? `${tm(cur.at)} · ${cur.speed != null ? `${Math.round(cur.speed * 3.6)} km/h` : ""}` : "Poora rasta"}</span>
+        {cursor != null && <button className="text-xs text-brand-700 underline" onClick={() => { setPlay(false); setCursor(null); }}>poora dikhayein</button>}
+      </div> : <p className="text-sm text-slate-500">Abhi rasta banne ke liye location kam hain.</p>}
+      <div className="grid gap-3 md:grid-cols-3">
+        <div><div className="mb-1 text-xs font-semibold text-slate-500">STOPS (5+ min)</div>
+          {r.stops.length ? <ul className="space-y-1 text-sm">{r.stops.map((s: any) => (
+            <li key={s.id} className={s.place_id ? "" : "font-semibold text-rose-700"}>{s.place_id ? `${KIND[s.place_kind]?.split(" ")[0] ?? "📍"} ${s.place_name}` : "⚠️ Anjaan jagah"} · {hm(s.from_at)} · {mins(s.minutes)}
+              {!s.place_id && <a className="ml-1 text-xs underline" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${s.lat},${s.lng}`}>map</a>}</li>))}</ul> : <p className="text-sm text-slate-400">Koi nahi</p>}</div>
+        <div><div className="mb-1 text-xs font-semibold text-slate-500">JAGAHEN (aana → jana)</div>
+          {r.visits.length ? <ul className="space-y-1 text-sm">{r.visits.map((v: any) => (
+            <li key={v.id}>{KIND[v.place_kind]?.split(" ")[0]} {v.place_name}: {hm(v.in_at)} → {v.out_at ? hm(v.out_at) : "abhi"} <span className="text-slate-500">({dur(v.in_at, v.out_at ?? new Date().toISOString())})</span></li>))}</ul> : <p className="text-sm text-slate-400">Koi saved jagah nahi aayi</p>}</div>
+        <div><div className="mb-1 text-xs font-semibold text-slate-500">EVENTS</div>
+          {r.events.length ? <ul className="space-y-1 text-sm">{r.events.map((e: any, i: number) => (
+            <li key={i}>{EV[e.kind] ?? e.kind} · {hm(e.at)}{e.value != null ? ` · ${Math.round(e.value)}${e.kind === "overspeed" || e.kind === "night" ? " km/h" : e.kind === "low_battery" ? "%" : " min"}` : ""}</li>))}</ul> : <p className="text-sm text-slate-400">Sab theek</p>}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Saved places: depot / pump / client with a radius. Tap the map, use this phone's location, or a tanker's last spot. */
+function Places({ data, reload, pick, setPick, picking, setPicking }: { data: any; reload: () => void; pick: any; setPick: (p: any) => void; picking: boolean; setPicking: (b: boolean) => void }) {
+  const [f, setF] = useState({ name: "", kind: "depot", radius_m: "300" });
+  const [coords, setCoords] = useState("");
+  const { run, busy } = useAction();
+  const toast = useToast();
+  useEffect(() => { if (pick) setCoords(`${pick.lat}, ${pick.lng}`); }, [pick]);
+  const parsed = useMemo(() => { const m = coords.match(/(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{1,3}\.\d+)/); return m ? { lat: Number(m[1]), lng: Number(m[2]) } : null; }, [coords]);
+  useEffect(() => { if (parsed) setPick({ ...parsed, radius_m: Number(f.radius_m) || 300 }); }, [parsed?.lat, parsed?.lng, f.radius_m]); // eslint-disable-line react-hooks/exhaustive-deps
+  const here = () => navigator.geolocation?.getCurrentPosition((p) => setCoords(`${p.coords.latitude.toFixed(6)}, ${p.coords.longitude.toFixed(6)}`), () => toast("err", "Location nahi mili"), { enableHighAccuracy: true, timeout: 15_000 });
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); if (!parsed) return;
+    if (await run(() => api("/tanker-places", { body: { name: f.name, kind: f.kind, radius_m: Number(f.radius_m) || 300, ...parsed } }), "Jagah save ho gayi")) { setF({ ...f, name: "" }); setCoords(""); setPick(null); reload(); }
+  };
+  const withLoc = data.tankers.filter((t: any) => t.last_lat != null);
+  return (
+    <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
+      <form onSubmit={save} className="card space-y-3 p-4">
+        <h3 className="font-semibold">＋ Nayi jagah · <Ur>نئی جگہ</Ur></h3>
+        <p className="text-xs text-slate-500">Depot, apna pump aur clients save karein. Tanker manzil ke daire mein aaye to trip <b>khud</b> band hota hai, depot par intezaar ginta hai, aur in ke ilawa rukna "anjaan jagah" hota hai.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Naam"><input className="input" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Shell depot Machike" /></Field>
+          <Field label="Qisam"><select className="input" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{Object.entries(KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+          <Field label="Daira (meter)"><input className="input" type="number" min={50} max={5000} value={f.radius_m} onChange={(e) => setF({ ...f, radius_m: e.target.value })} /></Field>
+          <Field label="Location (lat, lng)"><input className="input font-mono text-sm" value={coords} onChange={(e) => setCoords(e.target.value)} placeholder="31.5204, 74.3587" /></Field>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={`btn-secondary !py-1.5 text-sm ${picking ? "!bg-rose-100" : ""}`} onClick={() => setPicking(!picking)}>{picking ? "Naqshe par tap karein…" : "🗺 Naqshe par chunein"}</button>
+          <button type="button" className="btn-secondary !py-1.5 text-sm" onClick={here}>📍 Meri location</button>
+          {withLoc.length > 0 && <select className="input !w-auto !py-1.5 text-sm" value="" onChange={(e) => { const t = withLoc.find((x: any) => String(x.id) === e.target.value); if (t) setCoords(`${t.last_lat}, ${t.last_lng}`); }}>
+            <option value="">Tanker ki location se…</option>{withLoc.map((t: any) => <option key={t.id} value={t.id}>{t.number}</option>)}</select>}
+        </div>
+        <p className="text-xs text-slate-500">Google Maps se: jagah par lambi tap → upar aane wale numbers (maslan 31.52, 74.35) copy kar ke yahan paste karein.</p>
+        <button className="btn-primary" disabled={busy || !parsed || f.name.trim().length < 2}>Save · محفوظ</button>
+      </form>
+      <div className="card p-4">
+        <h3 className="mb-2 font-semibold">Saved jagahen</h3>
+        {!data.places.length ? <p className="text-sm text-slate-500">Abhi koi nahi.</p> : <ul className="divide-y divide-slate-100">{data.places.map((p: any) => (
+          <li key={p.id} className="flex items-center gap-2 py-2 text-sm">
+            <span className="flex-1"><b>{p.name}</b> <span className="text-xs text-slate-500">{KIND[p.kind]} · {p.radius_m} m</span></span>
+            <a className="text-xs underline" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${p.lat},${p.lng}`}>map</a>
+            <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${p.name} hatayein?`)) run(() => api(`/tanker-places/${p.id}`, { method: "DELETE" }), "Hata di").then(reload); }}>hatayein</button>
+          </li>))}</ul>}
+      </div>
+    </div>
+  );
+}
+
+function Settings({ s, onSaved }: { s: any; onSaved: () => void }) {
+  const [f, setF] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, String(v)])));
+  const { run, busy } = useAction();
+  const F = (k: string, label: string, hint?: string) => <Field label={label}><input className="input" type="number" value={f[k] ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} />{hint && <span className="text-[11px] text-slate-500">{hint}</span>}</Field>;
+  return (
+    <form className="card space-y-3 p-4" onSubmit={(e) => { e.preventDefault(); run(() => api("/tanker-settings", { method: "PUT", body: Object.fromEntries(Object.entries(f).map(([k, v]) => [k, Number(v)])) }), "Settings save").then(onSaved); }}>
+      <h3 className="font-semibold">⚙️ Tanker tracking settings</h3>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {F("speed", "Speed hadd (km/h)", "Is se tez = over-speed alert")}
+        {F("nightFrom", "Raat — se (ghanta 0–23)")}
+        {F("nightTo", "Raat — tak (ghanta 0–23)", "Is waqt chalna = alert")}
+        {F("stopMin", "Anjaan jagah rukna (min)", "Itni der = alert")}
+        {F("etaNotify", "Client ko message (min pehle)", "ETA itna reh jaye to WhatsApp")}
+        {F("lowBattery", "Battery kam (%)")}
+        {F("idleDays", "Khaali tanker (din)")}
+        {F("keepDays", "Location points rakhein (din)", "Is se purane points saaf; khulasa rehta hai")}
+      </div>
+      <button className="btn-primary" disabled={busy}>Save</button>
+    </form>
+  );
+}
+
+/** Report: per tanker, driver scorecard, day by day, idle tankers. */
+function Report() {
+  const [from, setFrom] = useState(daysAgo(29)), [to, setTo] = useState(pkToday());
+  const { data } = useApi<any>(`/tanker-report?from=${from}&to=${to}`);
+  const Table = ({ rows, first, extra }: { rows: any[]; first: string; extra?: (r: any) => React.ReactNode }) => (
+    <div className="overflow-x-auto"><table className="w-full text-sm">
+      <thead><tr><th className="th">{first}</th><th className="th text-right">Trips</th><th className="th text-right">Km</th><th className="th text-right">Chala</th><th className="th text-right">Ruka</th><th className="th text-right">Avg km/h</th><th className="th text-right">Tez tareen</th><th className="th text-right">🏎</th><th className="th text-right">🌙</th><th className="th text-right">⏸ anjaan</th>{extra && <th className="th text-right">Score</th>}</tr></thead>
+      <tbody>{rows.map((r: any) => (<tr key={r.name ?? r.day}><td className="td font-semibold">{r.day ?? r.name}</td><td className="td text-right">{r.trips}</td><td className="td text-right">{num(r.km, 1)}</td>
+        <td className="td text-right">{mins(r.drive_min)}</td><td className="td text-right">{mins(r.stop_min)}</td><td className="td text-right">{r.avg_kmh ?? "—"}</td><td className="td text-right">{r.max_speed || "—"}</td>
+        <td className={`td text-right ${r.overspeed ? "font-semibold text-rose-700" : ""}`}>{r.overspeed}</td><td className={`td text-right ${r.night ? "font-semibold text-rose-700" : ""}`}>{r.night}</td><td className={`td text-right ${r.unknown_stops ? "font-semibold text-rose-700" : ""}`}>{r.unknown_stops}</td>{extra && <td className="td text-right">{extra(r)}</td>}</tr>))}</tbody>
+    </table></div>);
+  return (
+    <div className="space-y-4">
+      <div className="card flex flex-wrap items-end gap-3 p-3"><Field label="Se"><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field><Field label="Tak"><input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+        {data && <span className="pb-2 text-sm text-slate-600">Kul: <b>{data.totals.trips ?? 0}</b> trips · <b>{num(data.totals.km ?? 0, 1)}</b> km</span>}</div>
+      {!data ? <Loading /> : <>
+        <div className="card p-4"><h3 className="mb-2 font-semibold">🚚 Tanker report</h3>{data.tankers.length ? <Table rows={data.tankers} first="Tanker" /> : <p className="text-sm text-slate-500">Is muddat mein koi trip nahi.</p>}</div>
+        <div className="card p-4"><h3 className="mb-2 font-semibold">👤 Driver scorecard</h3><p className="mb-2 text-xs text-slate-500">Score 100 se shuru: har over-speed −5, raat ko chalna −5, anjaan stop −10.</p>
+          {data.drivers.length ? <Table rows={data.drivers} first="Driver" extra={(r) => <b className={r.score >= 80 ? "text-emerald-700" : r.score >= 60 ? "text-amber-700" : "text-rose-700"}>{r.score}</b>} /> : <p className="text-sm text-slate-500">—</p>}</div>
+        <div className="card p-4"><h3 className="mb-2 font-semibold">📅 Din ba din</h3>{data.days.length ? <Table rows={data.days} first="Din" /> : <p className="text-sm text-slate-500">—</p>}</div>
+        <div className="card p-4"><h3 className="mb-2 font-semibold">😴 Khaali tankers</h3>{data.idle.length ? <ul className="text-sm">{data.idle.map((x: any) => <li key={x.id}><b>{x.number}</b> — {x.idle_days != null ? `${x.idle_days} din se koi trip nahi` : "kabhi trip nahi"}</li>)}</ul> : <p className="text-sm text-slate-500">Sab tankers kaam par hain.</p>}</div>
+      </>}
+    </div>
+  );
+}
+
 function NewTrip({ data, onClose, onDone }: { data: any; onClose: () => void; onDone: (r: any) => void }) {
-  const [f, setF] = useState({ tanker_id: "", tanker_no: "", driver_id: "", driver_name: "", driver_phone: "", from_place: "", to_place: "", product: "", litres: "", note: "" });
+  const [f, setF] = useState({ tanker_id: "", tanker_no: "", driver_id: "", driver_name: "", driver_phone: "", from_place_id: "", from_place: "", to_place_id: "", to_place: "", client_name: "", client_phone: "", product: "", litres: "", note: "" });
   const { run, busy } = useAction();
   const pickTanker = (id: string) => {
     const tk = data.tankers.find((x: any) => String(x.id) === id);
@@ -82,10 +263,16 @@ function NewTrip({ data, onClose, onDone }: { data: any; onClose: () => void; on
     e.preventDefault();
     const r = await run(() => api("/tanker-trips", { body: {
       tanker_id: f.tanker_id ? Number(f.tanker_id) : null, tanker_no: f.tanker_id ? null : f.tanker_no, driver_id: f.driver_id ? Number(f.driver_id) : null,
-      driver_name: f.driver_id ? null : f.driver_name || null, driver_phone: f.driver_phone || null, from_place: f.from_place || null, to_place: f.to_place || null,
+      driver_name: f.driver_id ? null : f.driver_name || null, driver_phone: f.driver_phone || null,
+      from_place_id: f.from_place_id ? Number(f.from_place_id) : null, from_place: f.from_place_id ? null : f.from_place || null,
+      to_place_id: f.to_place_id ? Number(f.to_place_id) : null, to_place: f.to_place_id ? null : f.to_place || null,
+      client_name: f.client_name || null, client_phone: f.client_phone || null,
       product: f.product || null, litres: Number(f.litres) > 0 ? Number(f.litres) : null, note: f.note || null } }), "Trip ban gaya");
     if (r) onDone(r);
   };
+  const placeSel = (k: "from" | "to") => (
+    <select className="input" value={(f as any)[`${k}_place_id`]} onChange={(e) => setF({ ...f, [`${k}_place_id`]: e.target.value })}>
+      <option value="">— Likhein (saved nahi) —</option>{data.places.map((p: any) => <option key={p.id} value={p.id}>{KIND[p.kind]?.split(" ")[0]} {p.name}</option>)}</select>);
   return (
     <Modal open onClose={onClose} title="Naya trip · نیا ٹرپ">
       <form onSubmit={save} className="space-y-3">
@@ -97,13 +284,16 @@ function NewTrip({ data, onClose, onDone }: { data: any; onClose: () => void; on
             <option value="">— Doosra (naam likhein) —</option>{data.drivers.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
           {!f.driver_id && <Field label="Driver ka naam"><input className="input" value={f.driver_name} onChange={(e) => setF({ ...f, driver_name: e.target.value })} /></Field>}
           <Field label="Driver ka phone (WhatsApp)"><input className="input" inputMode="tel" value={f.driver_phone} onChange={(e) => setF({ ...f, driver_phone: e.target.value })} placeholder="03xx xxxxxxx" /></Field>
-          <Field label="Kahan se · سے"><input className="input" value={f.from_place} onChange={(e) => setF({ ...f, from_place: e.target.value })} placeholder="Shell depot Machike" /></Field>
-          <Field label="Kahan tak · تک"><input className="input" value={f.to_place} onChange={(e) => setF({ ...f, to_place: e.target.value })} placeholder="Apna pump / client" /></Field>
+          <Field label="Kahan se · سے">{placeSel("from")}{!f.from_place_id && <input className="input mt-1" value={f.from_place} onChange={(e) => setF({ ...f, from_place: e.target.value })} placeholder="Shell depot Machike" />}</Field>
+          <Field label="Kahan tak · تک">{placeSel("to")}{!f.to_place_id && <input className="input mt-1" value={f.to_place} onChange={(e) => setF({ ...f, to_place: e.target.value })} placeholder="Apna pump / client" />}</Field>
           <Field label="Tel (optional)"><select className="input" value={f.product} onChange={(e) => setF({ ...f, product: e.target.value })}><option value="">—</option>{activeProducts.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</select></Field>
           <Field label="Litre (optional)"><input className="input" type="number" min={0} value={f.litres} onChange={(e) => setF({ ...f, litres: e.target.value })} /></Field>
+          <Field label="Client ka naam (optional)"><input className="input" value={f.client_name} onChange={(e) => setF({ ...f, client_name: e.target.value })} /></Field>
+          <Field label="Client ka phone (optional)"><input className="input" inputMode="tel" value={f.client_phone} onChange={(e) => setF({ ...f, client_phone: e.target.value })} placeholder="03xx xxxxxxx" /></Field>
         </div>
+        <p className="text-xs text-slate-500">"Kahan tak" saved jagah ho to ETA dikhta hai aur daire mein aate hi trip <b>khud</b> band hota hai. Client ka phone ho to us ko live link aur "{data.settings.etaNotify} min mein pohanch raha hai" WhatsApp jata hai.</p>
         <Field label="Note (optional)"><input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
-        <div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>Trip banayein → driver link</button></div>
+        <div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>Trip banayein → links</button></div>
       </form>
     </Modal>
   );
@@ -116,7 +306,7 @@ function LinkBox({ trip, onClose }: { trip: any; onClose: () => void }) {
   const phone = String(trip.driver_phone ?? "").replace(/\D/g, "").replace(/^0/, "92");
   const msg = `Assalam o alaikum ${trip.driver_name ?? ""}. Tanker ${trip.tanker_no}${trip.to_place ? ` — ${trip.to_place}` : ""}. Yeh link kholein aur "Trip shuru" dabayein, aur safar mein page khula rakhein:\n${url}`;
   return (
-    <Modal open onClose={onClose} title="Driver ka link · ڈرائیور لنک">
+    <Modal open onClose={onClose} title="Links · لنک">
       <p className="text-sm text-slate-600">Yeh link driver ko bhejein. Woh phone par khol kar <b>Trip shuru</b> dabaye — login ki zaroorat nahi. Safar mein page khula aur location on rahe.</p>
       <div className="mt-3 break-all rounded-lg bg-slate-50 p-3 font-mono text-xs">{url}</div>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -124,6 +314,16 @@ function LinkBox({ trip, onClose }: { trip: any; onClose: () => void }) {
         <a className="btn-primary !bg-emerald-600" target="_blank" rel="noreferrer" href={`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`}>WhatsApp par bhejein</a>
       </div>
       <p className="mt-3 text-xs text-slate-500">Link sirf isi trip ka hai. Trip band hone ke baad yeh kaam nahi karta.</p>
+      {trip.client_link_token && (() => { const cu = clientLinkOf(trip.client_link_token); const cp = String(trip.client_phone ?? "").replace(/\D/g, "").replace(/^0/, "92"); return (
+        <div className="mt-4 border-t border-slate-100 pt-3">
+          <div className="font-semibold">📲 Client ka live link</div>
+          <p className="text-sm text-slate-600">Client yahan apna tanker naqshe par aur ETA dekh sakta hai (login nahi).</p>
+          <div className="mt-2 break-all rounded-lg bg-slate-50 p-3 font-mono text-xs">{cu}</div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button className="btn-secondary" onClick={() => navigator.clipboard?.writeText(cu).then(() => toast("ok", "Link copy ho gaya"), () => toast("err", "Copy nahi hua"))}>📋 Copy</button>
+            <a className="btn-primary !bg-emerald-600" target="_blank" rel="noreferrer" href={`https://wa.me/${cp}?text=${encodeURIComponent(`Aap ka tanker ${trip.tanker_no} raste mein hai. Live dekhein: ${cu}`)}`}>Client ko WhatsApp</a>
+          </div>
+        </div>); })()}
     </Modal>
   );
 }

@@ -39,7 +39,16 @@ export default function Stock() {
     const id = setTimeout(() => api(`/tanks/${dipTank}/dip-litres?cm=${toCm(dip.cm)}`).then((x) => setDipL({ litres: x.litres })).catch((e) => setDipL({ error: e.message })), 250);
     return () => clearTimeout(id);
   }, [dip.cm, dipTank, dipUnit]);
-  const [del, setDel] = useState<any>({ tank_id: "", invoice_l: "", received_l: "", tanker_no: "", supplier_id: "", purchase_rate: "", freight: "", photo_id: null });
+  // from Tanker tracking ("⛽ Tanker receive karein"): tanker no., litres and fuel come filled in; the tank is picked below
+  const pre = new URLSearchParams(window.location.search);
+  const [del, setDel] = useState<any>({ tank_id: "", invoice_l: pre.get("litres") ?? "", received_l: "", tanker_no: pre.get("tanker") ?? "", supplier_id: "", purchase_rate: "", freight: "", photo_id: null });
+  const preProduct = pre.get("product");
+  useEffect(() => {
+    if (!preProduct || del.tank_id || !dash.data) return;
+    const tk = dash.data.tanks.find((t: any) => t.product === preProduct);
+    if (tk) setDel((d: any) => ({ ...d, tank_id: String(tk.id) }));
+  }, [dash.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (pre.get("receive")) setTimeout(() => document.getElementById("receive-delivery")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!dash.data || !stock.data) return <Loading />;
   const tanks = dash.data.tanks;
   const refresh = () => { dash.reload(); stock.reload(); };
@@ -115,7 +124,7 @@ export default function Stock() {
           <ProofPhotos value={dipPhotos} onChange={setDipPhotos} hint="dip stick showing the reading" />
           <button className="btn-primary" disabled={busy}>Save dip · <span lang="ur" dir="rtl" className="font-urdu">محفوظ</span></button>
         </form>
-        <form className="card min-w-0 space-y-3 p-4" onSubmit={async (e) => {
+        <form id="receive-delivery" className="card min-w-0 space-y-3 p-4" onSubmit={async (e) => {
           e.preventDefault();
           const r = await run(() => api("/stock/delivery", { body: { tank_id: Number(del.tank_id || tanks[0].id), invoice_l: Number(del.invoice_l), received_l: Number(del.received_l), tanker_no: del.tanker_no,
             supplier_id: del.supplier_id ? Number(del.supplier_id) : null, purchase_rate: del.purchase_rate ? Number(del.purchase_rate) : null, freight: del.freight ? Number(del.freight) : null, photo_id: del.photo_id ?? null } }),

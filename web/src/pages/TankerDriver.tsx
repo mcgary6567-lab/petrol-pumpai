@@ -34,7 +34,9 @@ export default function TankerDriver() {
     const q = readQ(token); setPending(q.length);
     if (!q.length) return;
     try {
-      const r = await api(`/track/${token}/ping`, { body: { points: q.slice(0, 300) } });
+      let battery: number | undefined;
+      try { const b = await (navigator as any).getBattery?.(); if (b) battery = Math.round(b.level * 100); } catch { /* not offered */ }
+      const r = await api(`/track/${token}/ping`, { body: { points: q.slice(0, 300), ...(battery != null ? { battery } : {}) } });
       writeQ(token, readQ(token).slice(Math.min(q.length, 300))); setPending(readQ(token).length);
       setLastSent(Date.now()); setTrip(r);
       if (r.status === "arrived" || r.status === "cancelled") stop();

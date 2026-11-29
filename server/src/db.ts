@@ -511,6 +511,27 @@ export function migrate() {
   addColumn("tankers", "tracker_code", "TEXT");
   addColumn("tankers", "tracker_seen", "TEXT");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tankers_tracker ON tankers(tracker_code)");
+  // tanker tracking, more: saved places (depot / pump / client) with a radius, the visits and stops of each trip, and
+  // events (over-speed, night driving, unknown stop, moving with no trip, low battery) for alerts and the driver scorecard
+  db.exec(`CREATE TABLE IF NOT EXISTS tanker_places (
+    id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'other', lat REAL NOT NULL, lng REAL NOT NULL,
+    radius_m REAL NOT NULL DEFAULT 300, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS tanker_visits (
+    id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, trip_id INTEGER NOT NULL, place_id INTEGER NOT NULL, in_at TEXT NOT NULL, out_at TEXT)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS tanker_stops (
+    id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, trip_id INTEGER NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, from_at TEXT NOT NULL, to_at TEXT NOT NULL,
+    minutes REAL NOT NULL, place_id INTEGER)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS tanker_events (
+    id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, trip_id INTEGER, tanker_id INTEGER, tanker_no TEXT, driver_name TEXT, kind TEXT NOT NULL,
+    at TEXT NOT NULL, value REAL, lat REAL, lng REAL, note TEXT)`);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_visits_trip ON tanker_visits(trip_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_stops_trip ON tanker_stops(trip_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_events_tenant ON tanker_events(tenant_id, at)");
+  for (const [c, ty] of [["from_place_id", "INTEGER"], ["to_place_id", "INTEGER"], ["to_lat", "REAL"], ["to_lng", "REAL"], ["in_place_id", "INTEGER"], ["max_speed", "REAL"],
+    ["battery", "REAL"], ["arrived_auto", "INTEGER NOT NULL DEFAULT 0"], ["client_token", "TEXT"], ["client_name", "TEXT"], ["client_phone", "TEXT"], ["eta_notified", "INTEGER NOT NULL DEFAULT 0"]] as const)
+    addColumn("tanker_trips", c, ty);
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tanker_trips_client ON tanker_trips(client_token)");
+  for (const [c, ty] of [["last_lat", "REAL"], ["last_lng", "REAL"], ["last_at", "TEXT"], ["anchor_lat", "REAL"], ["anchor_lng", "REAL"], ["battery", "REAL"]] as const) addColumn("tankers", c, ty);
   db.exec(`CREATE TABLE IF NOT EXISTS drivers (
     id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT, cnic TEXT, licence_no TEXT,
     licence_expiry TEXT, address TEXT, notes TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`);

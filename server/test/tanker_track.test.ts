@@ -143,3 +143,94 @@ test("Traccar Client: a tanker's device code — OsmAnd and JSON formats feed it
   assert.equal((await get(`id=${code}&lat=31.6&lon=74.3`)).status, 404);
   ok(await call("manager", "POST", `/api/tanker-trips/${trip.id}/arrive`, {}), "close");
 });
+
+test("Tanker tracking extras: places + auto arrive, depot wait, stops, over-speed, night, battery, ETA, client link, no-trip, report, live, cleanup, suspect", async () => {
+  const db = await import("../src/db.js");
+  const tt = await import("../src/routes/tankerTrack.js");
+  const T = 1;
+  // places: depot, the pump (destination), a client
+  const depot = ok(await call("manager", "POST", "/api/tanker-places", { name: "Machike depot", kind: "depot", lat: 31.40, lng: 74.20, radius_m: 300 }), "depot");
+  const pump = ok(await call("manager", "POST", "/api/tanker-places", { name: "Apna pump", kind: "pump", lat: 31.60, lng: 74.20, radius_m: 300 }), "pump");
+  assert.equal((await call("salesman", "POST", "/api/tanker-places", { name: "X", lat: 1, lng: 1 })).status, 403);
+  // night window = the current Pakistan hour, so this trip "drives at night"
+  const hr = new Date(Date.now() + 5 * 3600_000).getUTCHours();
+  ok(await call("manager", "PUT", "/api/tanker-settings", { speed: 60, nightFrom: hr, nightTo: (hr + 1) % 24, stopMin: 20 }), "settings");
+  const tk = db.get("SELECT id, number FROM tankers WHERE tenant_id=1 AND active=1 ORDER BY id DESC LIMIT 1") as any;
+  db.run("UPDATE tanker_trips SET status='cancelled' WHERE tenant_id=1 AND status IN ('planned','running')");
+  const trip = ok(await call("manager", "POST", "/api/tanker-trips", { tanker_id: tk.id, from_place_id: depot.id, to_place_id: pump.id, client_name: "Okara client", client_phone: "03001112223" }), "trip");
+  assert.equal(trip.to_place, "Apna pump"); assert.ok(trip.client_link_token);
+  db.run("UPDATE tanker_trips SET created_at=? WHERE id=?", new Date(Date.now() - 4 * 3600_000).toISOString(), trip.id);
+  const at = (minAgo: number) => new Date(Date.now() - minAgo * 60_000).toISOString();
+  const send = (points: any[], battery?: number) => call("", "POST", `/api/track/${trip.link_token}/ping`, { points, battery });
+
+  // waits 50 min at the depot, then drives fast (over the 60 km/h limit), halts 30 min at a place that is nowhere known
+  ok(await send([{ lat: 31.4000, lng: 74.2000, acc: 10, speed: 0, at: at(120) }, { lat: 31.4001, lng: 74.2001, acc: 10, speed: 0, at: at(70) },
+    { lat: 31.4400, lng: 74.2000, acc: 10, speed: 25, at: at(65) }, { lat: 31.5000, lng: 74.2000, acc: 10, speed: 22, at: at(55) },
+    { lat: 31.5001, lng: 74.2001, acc: 10, speed: 0, at: at(50) }, { lat: 31.5002, lng: 74.2000, acc: 10, speed: 0, at: at(25) },
+    { lat: 31.5300, lng: 74.2000, acc: 10, speed: 14, at: at(5) }], 12), "drive");
+  let v = ok(await call("manager", "GET", "/api/tanker-trips"), "list").active.find((x: any) => x.id === trip.id);
+  assert.equal(v.state, "moving");
+  assert.ok(v.depot_wait_min >= 50 && v.depot_wait_min <= 60, `depot wait ${v.depot_wait_min}`);
+  assert.ok(v.flags.overspeed >= 1, "over-speed");
+  assert.ok(v.flags.night >= 1, "night");
+  assert.ok(v.eta_min > 0 && v.left_km > 8 && v.left_km < 10, `eta ${v.eta_min} left ${v.left_km}`);
+  const det = ok(await call("manager", "GET", `/api/tanker-trips/${trip.id}`), "detail");
+  assert.ok(det.visits.some((x: any) => x.place_name === "Machike depot" && x.out_at), "depot visit with out time");
+  const unknown = det.stops.find((s: any) => s.place_id == null);
+  assert.ok(unknown && unknown.minutes >= 19, `unknown stop ${JSON.stringify(det.stops)}`);
+  assert.ok(det.stops.some((s: any) => s.place_id === depot.id), "depot halt is a known stop");
+
+  // watch: low battery alert; the client ETA message once
+  db.run("UPDATE tanker_trips SET last_at=? WHERE id=?", at(5), trip.id);
+  db.run("UPDATE tanker_trips SET to_lat=?, to_lng=? WHERE id=?", 31.54, 74.20, trip.id); // nearly there → ETA under 30 min
+  await tt.tankerWatch(T); await tt.tankerWatch(T);
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_battery'"), "battery alert");
+  assert.equal(db.get("SELECT COUNT(*) n FROM outbox WHERE kind='tanker_eta' AND ref=?", `trip:${trip.id}`)!.n, 1, "client told once");
+  // the client's live link (no login) — no driver phone / token in it
+  const cv = ok(await call("", "GET", `/api/track-view/${trip.client_link_token}`), "client view");
+  assert.equal(cv.tanker_no, String(tk.number).toUpperCase()); assert.equal(cv.status, "running"); assert.equal(cv.driver_phone, undefined); assert.ok(cv.eta_min != null);
+  assert.equal((await call("", "GET", "/api/track-view/nope-nope-nope-nope")).status, 404);
+
+  // live long-poll: a screen waiting on the current version is answered as soon as a point comes
+  const v0 = ok(await call("manager", "GET", "/api/tanker-trips/live"), "live").version;
+  const t0 = Date.now();
+  const waiting = call("manager", "GET", `/api/tanker-trips/live?v=${v0}`);
+  await new Promise((r) => setTimeout(r, 300));
+  db.run("UPDATE tanker_trips SET to_lat=?, to_lng=? WHERE id=?", 31.60, 74.20, trip.id);
+  // drives into the pump's circle → the trip closes by itself
+  ok(await send([{ lat: 31.5990, lng: 74.2000, acc: 10, speed: 8, at: at(1) }]), "arrive");
+  const lv = ok(await waiting, "woken");
+  assert.ok(Date.now() - t0 < 5000 && lv.version > v0, "answered at once");
+  const closed = db.get("SELECT status, arrived_auto FROM tanker_trips WHERE id=?", trip.id)!;
+  assert.deepEqual([closed.status, closed.arrived_auto], ["arrived", 1]);
+  assert.ok(db.get("SELECT id FROM notifications WHERE type='tanker_arrived' AND body LIKE '%receive%'"), "pump arrival offers the delivery");
+
+  // a short delivery from the same tanker after a trip with an unknown stop → suspect alert
+  const tank = db.get("SELECT k.id FROM tanks k JOIN stations s ON s.id=k.station_id WHERE s.tenant_id=1 LIMIT 1")!;
+  db.run("INSERT INTO deliveries (tank_id,supplier,tanker_no,invoice_l,received_l,shortage_pct,created_at) VALUES (?,?,?,?,?,?,?)", tank.id, "x", tk.number, 10000, 9900, 1, new Date().toISOString());
+  await tt.tankerWatch(T);
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_suspect'"), "suspect alert");
+
+  // Traccar phone moving with no trip → alert
+  const code = ok(await call("manager", "POST", `/api/tankers/${tk.id}/tracker-code`, {}), "code").tracker_code;
+  const g = (q: string) => fetch(`${base}/api/traccar?${q}`).then((r) => r.status);
+  assert.equal(await g(`id=${code}&lat=31.60&lon=74.20&batt=80`), 200);
+  assert.equal(await g(`id=${code}&lat=31.62&lon=74.20`), 200);
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_no_trip'"), "no-trip alert");
+  assert.equal(db.get("SELECT battery FROM tankers WHERE id=?", tk.id)!.battery, 80);
+
+  // report: tanker / driver scorecard / days / idle
+  const rep = ok(await call("manager", "GET", "/api/tanker-report"), "report");
+  const row = rep.tankers.find((x: any) => x.name === String(tk.number).toUpperCase());
+  assert.ok(row && row.trips >= 1 && row.km > 20 && row.overspeed >= 1 && row.unknown_stops >= 1 && row.auto_arrived >= 1, JSON.stringify(row));
+  assert.ok(row.drive_min > 20 && row.stop_min >= 70, `drive ${row.drive_min} stop ${row.stop_min}`);
+  assert.ok(rep.drivers.every((d: any) => d.score <= 100 && d.score >= 0));
+  assert.ok(Array.isArray(rep.idle) && Array.isArray(rep.days));
+
+  // cleanup: points of a trip closed long ago go; the trip and its stops stay
+  db.run("UPDATE tanker_trips SET arrived_at=? WHERE id=?", new Date(Date.now() - 200 * 86_400_000).toISOString(), trip.id);
+  assert.ok(tt.tankerCleanup(T) >= 5);
+  assert.equal(db.get("SELECT COUNT(*) n FROM tanker_pings WHERE trip_id=?", trip.id)!.n, 0);
+  assert.ok(db.get("SELECT COUNT(*) n FROM tanker_stops WHERE trip_id=?", trip.id)!.n >= 2);
+  ok(await call("manager", "DELETE", `/api/tanker-places/${depot.id}`), "remove place");
+});

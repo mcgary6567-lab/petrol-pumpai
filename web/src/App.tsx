@@ -63,6 +63,7 @@ const Suppliers = lazy(() => retryImport(() => import("./pages/Suppliers")));
 const Carriage = lazy(() => retryImport(() => import("./pages/Carriage")));
 const TankerTrack = lazy(() => retryImport(() => import("./pages/TankerTrack")));
 const TankerDriver = lazy(() => retryImport(() => import("./pages/TankerDriver")));
+const TankerClient = lazy(() => retryImport(() => import("./pages/TankerClient")));
 const Staff = lazy(() => retryImport(() => import("./pages/Staff")));
 const MyAccount = lazy(() => retryImport(() => import("./pages/MyAccount")));
 const Cards = lazy(() => retryImport(() => import("./pages/Cards")));
@@ -250,6 +251,7 @@ export default function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/a/:token" element={<AttendPublic />} />
             <Route path="/t/:token" element={<TankerDriver />} />
+            <Route path="/c/:token" element={<TankerClient />} />
             <Route path="/p/:slug" element={<PumpLink />} />
             <Route path="/setup" element={<Setup />} />
             <Route path="/signup" element={<Setup signup />} />

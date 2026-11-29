@@ -1,5 +1,5 @@
 /** Fully automated background jobs. Each returns a short human-readable result for the Automations page. */
-import { tankerWatch } from "../routes/tankerTrack.js";
+import { tankerWatch, tankerCleanup } from "../routes/tankerTrack.js";
 import { all, get, getSetting, pkDate, pkDayStart, run, type Row } from "../db.js";
 import { scoreCustomers, detectAnomalies, tankOutlook, kpis, insights, sensitivity } from "../ai/analytics.js";
 import { createAlert, paymentLink, pkr, round2 } from "../services.js";
@@ -206,9 +206,16 @@ export const JOBS: Job[] = [
   {
     key: "tanker_watch",
     name: "Tanker tracking alerts",
-    description: "Every 10 minutes: tells the managers when a tanker on a trip has stood in one place for an hour, or its driver's phone stopped sending the location for 30 minutes.",
+    description: "Every 10 minutes: tells the managers when a tanker stands at a place that is not a saved depot / pump / client, its phone stopped sending the location for 30 minutes or its battery is low; WhatsApps the client when the tanker is about 30 minutes away; flags a trip with an unknown stop whose delivery came short.",
     cron: "*/10 * * * *",
     run: async (t) => `${await tankerWatch(t)} tanker alerts`,
+  },
+  {
+    key: "tanker_cleanup",
+    name: "Tanker tracking: clear old location points",
+    description: "Every night: the location points of tanker trips that ended more than 90 days ago (owner can change) are cleared; each trip's summary, stops and events stay. Keeps the server light.",
+    cron: "25 3 * * *",
+    run: async (t) => `${tankerCleanup(t)} old points cleared`,
   },
   {
     key: "daily_brief",

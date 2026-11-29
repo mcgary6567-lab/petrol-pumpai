@@ -1,18 +1,18 @@
 /**
- * Dashboard card · 🚚 Tankers abhi — the tankers on the road right now on a small map (refreshed every 30 s) and one
+ * Dashboard card · 🚚 Tankers abhi — the tankers on the road right now on a small map (updated as locations come) and one
  * line each. Hidden when no trip is running, so the dashboard stays clean. The map library loads only when shown.
  */
 import { lazy, Suspense } from "react";
 import { Link } from "react-router-dom";
 import { MapPin } from "lucide-react";
-import { useApi } from "../lib/api";
+import { useTankerLive } from "./useTankerLive";
 import { TANKER_STATE } from "./tankerState";
 
 const TankerMap = lazy(() => import("./TankerMap"));
 const ago = (m: number | null) => (m == null ? "—" : m < 1 ? "abhi" : m < 60 ? `${m} min pehle` : `${Math.floor(m / 60)}h ${m % 60}m pehle`);
 
 export function TankersNowCard() {
-  const { data } = useApi<any>("/tanker-trips/live", 30_000);
+  const data = useTankerLive(); // answered the moment a location comes
   const trips: any[] = data?.active ?? [];
   if (!trips.length) return null;
   const onMap = trips.filter((r) => r.last_lat != null);
@@ -31,7 +31,8 @@ export function TankersNowCard() {
             <li key={r.id}><Link to="/tankers" className="flex items-start gap-2 py-2 text-sm">
               <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.dot }} />
               <span className="min-w-0 flex-1"><b>🚚 {r.tanker_no}</b> <span className="text-xs text-slate-500">{r.driver_name ?? ""}</span>
-                <span className="block truncate text-xs text-slate-600">{r.from_place || "—"} → {r.to_place || "—"}</span></span>
+                <span className="block truncate text-xs text-slate-600">{r.from_place || "—"} → {r.to_place || "—"}{r.eta_min != null ? <b className="text-sky-700"> · ⏱ {r.eta_min === 0 ? "pohanchne wala" : `~${r.eta_min} min`}</b> : null}</span>
+                {r.flags && Object.keys(r.flags).length > 0 && <span className="block text-[11px] font-semibold text-rose-700">{Object.entries(r.flags).map(([k, n]) => `${({ overspeed: "🏎", night: "🌙", unknown_stop: "⏸", low_battery: "🔋" } as Record<string, string>)[k] ?? "⚠️"}×${n}`).join(" ")}</span>}</span>
               <span className="shrink-0 text-right text-xs"><span className={`rounded-full px-2 py-0.5 font-semibold ${s.cls}`}>{s.label}{r.stopped_min ? ` ${r.stopped_min}m` : ""}</span>
                 <span className="mt-0.5 block text-slate-500">{ago(r.minutes_since)}</span></span>
             </Link></li>); })}

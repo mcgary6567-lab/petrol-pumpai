@@ -22,7 +22,7 @@ self.addEventListener("fetch", (e) => {
   }
   // API reads: network first; when the network is gone, the last good copy comes back marked x-pumpai-offline so the app can
   // show "offline — purana data". Streams, downloads and photos are left alone. The cache is cleared on sign-out (api.ts).
-  if (req.method === "GET" && url.origin === location.origin && url.pathname.startsWith("/api/") && !/^\/api\/(live|events|io\/|photos?\/|.*\.(csv|pdf|xlsx)$)/.test(url.pathname) && !url.searchParams.has("token")) {
+  if (req.method === "GET" && url.origin === location.origin && url.pathname.startsWith("/api/") && !/^\/api\/(live|events|tanker-trips\/live|track|traccar|io\/|photos?\/|.*\.(csv|pdf|xlsx)$)/.test(url.pathname) && !url.searchParams.has("token")) {
     e.respondWith(fetch(req).then((res) => {
       if (res.ok && (res.headers.get("content-type") || "").includes("json")) { const copy = res.clone(); caches.open(API_CACHE).then((c) => c.put(req, copy)).catch(() => {}); }
       return res;
