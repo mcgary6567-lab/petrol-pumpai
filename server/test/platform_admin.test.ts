@@ -239,6 +239,28 @@ test("modules per pump: the super-admin turns Investors (and Wholesale) on/off; 
   assert.equal((await call(p, "POST", `/api/platform/tenants/${t}/module`, { module: "bogus", on: true })).status, 400, "unknown module");
 });
 
+test("Tanker tracking module: OFF for a new pump (paid add-on); the super-admin turns it on/off; screens, links and devices follow", async () => {
+  const p = ok(await call("", "POST", "/api/platform/login", { email: "owner@petrolpumpai.pk", password: "platform-pass-123" }), "platform login").token;
+  const a = ok(await call("", "POST", "/api/signup", signup("Pump T", "ceo-t@test.pk")), "signup T");
+  const t = a.user.tenant_id, ceo = a.token;
+  const row = async () => ok(await call(p, "GET", "/api/platform/tenants"), "tenants").tenants.find((x: any) => x.id === t);
+  assert.equal((await row()).module_tankers, false, "a new pump starts with tanker tracking OFF");
+  assert.equal(ok(await call(ceo, "GET", "/api/me"), "me").modules.tankers, false);
+  assert.equal((await call(ceo, "GET", "/api/tanker-trips")).status, 403, "CEO blocked while off");
+  assert.equal((await call(ceo, "GET", "/api/tanker-trips/live")).status, 403, "live map blocked too");
+  // other /api routes are not touched by the guard
+  ok(await call(ceo, "GET", "/api/me"), "rest of the app works");
+  ok(await call(p, "POST", `/api/platform/tenants/${t}/module`, { module: "tankers", on: true }), "turn on");
+  assert.equal((await row()).module_tankers, true);
+  assert.equal(ok(await call(ceo, "GET", "/api/me"), "me").modules.tankers, true);
+  const trip = ok(await call(ceo, "POST", "/api/tanker-trips", { tanker_no: "TT-100", to_place: "Pump" }), "trip while on");
+  ok(await call("", "GET", `/api/track/${trip.link_token}`), "driver link works while on");
+  ok(await call(p, "POST", `/api/platform/tenants/${t}/module`, { module: "tankers", on: false }), "turn off");
+  assert.equal((await call(ceo, "GET", "/api/tanker-trips")).status, 403, "off again");
+  assert.equal((await call("", "GET", `/api/track/${trip.link_token}`)).status, 403, "driver link refused while off");
+  assert.equal((await call("", "POST", `/api/track/${trip.link_token}/ping`, { points: [{ lat: 31.5, lng: 74.3 }] })).status, 403, "no location taken while off");
+});
+
 test("POS and Customers & khata modules: ON for a new pump; the super-admin switches each off/on and the pump's API follows", async () => {
   const p = ok(await call("", "POST", "/api/platform/login", { email: "owner@petrolpumpai.pk", password: "platform-pass-123" }), "platform login").token;
   const a = ok(await call("", "POST", "/api/signup", signup("Pump K", "ceo-k@test.pk")), "signup K");

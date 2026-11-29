@@ -299,7 +299,7 @@ export default function Layout() {
   const badgeVal: Record<string, number> = { unread: k?.unread ?? 0, orders: k?.pending_orders ?? 0, alerts: k?.open_alerts ?? 0 };
   const [q, setQ] = useState("");
   const visible = NAV.filter((n) => (!n.perm || n.perm.split("|").some(can)) && (!("only" in n) || (n.only as string[]).includes(user?.role ?? ""))
-    && !(POS_PAGES.includes(n.to) && !modules.pos))
+    && !(POS_PAGES.includes(n.to) && !modules.pos) && !(n.to === "/tankers" && !modules.tankers))
     // Asaan mode: plain words instead of accounting English
     .map((n) => (asaan && SIMPLE_LABEL[n.to] ? { ...n, label: SIMPLE_LABEL[n.to] } : n));
   // every page the role can see, its sub-items (e.g. Day book) and the boxes inside Settings — each with the words of what it holds

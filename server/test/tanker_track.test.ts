@@ -369,3 +369,20 @@ test("Hardware GPS tracker: bind IMEI, OsmAnd + Traccar Server forward, ignition
   assert.equal(ok(await call("manager", "POST", `/api/tankers/${tk.id}/device-imei`, { imei: "" }), "clear").device_imei, null);
   assert.equal((await g(`id=${IMEI}&lat=30.70&lon=73.70`)).status, 404);
 });
+
+test("Tanker tracking module off: the GPS device / phone app is refused and the watch job skips the pump", async () => {
+  const db = await import("../src/db.js");
+  const { forgetModules } = await import("../src/auth.js");
+  const tt = await import("../src/routes/tankerTrack.js");
+  const tk = { id: (db.run("INSERT INTO tankers (tenant_id,number,created_at) VALUES (1,'OFF-1',?)", new Date().toISOString()) as any).id };
+  const code = ok(await call("manager", "POST", `/api/tankers/${tk.id}/tracker-code`, {}), "code").tracker_code;
+  const g = () => fetch(`${base}/api/traccar?id=${code}&lat=31.5&lon=74.3`).then((r) => r.status);
+  assert.equal(await g(), 200, "on: accepted");
+  db.setSetting(1, "module_tankers", "0"); forgetModules(1);
+  try {
+    assert.equal(await g(), 403, "off: device refused");
+    assert.equal((await call("manager", "GET", "/api/tanker-trips")).status, 403, "off: screen refused");
+    assert.equal(await tt.tankerWatch(1), 0, "off: job does nothing");
+  } finally { db.setSetting(1, "module_tankers", "1"); forgetModules(1); }
+  assert.equal(await g(), 200, "on again");
+});

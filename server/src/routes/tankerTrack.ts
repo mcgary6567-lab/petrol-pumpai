@@ -15,7 +15,7 @@ import crypto from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { all, get, run, now, getSetting, setSetting } from "../db.js";
-import { h, parse, tid, requirePerm } from "../auth.js";
+import { h, parse, tid, requirePerm, requireModule, tankersModuleOn } from "../auth.js";
 import { AppError, audit, createAlert } from "../services.js";
 import { notify, staff } from "../notifications.js";
 import { sendDirect } from "../whatsapp/cloud.js";
@@ -23,6 +23,13 @@ import { config } from "../config.js";
 
 export const tankerTrack = Router();
 export const tankerTrackPublic = Router();
+/* "Tanker tracking" is a paid add-on module: with it off, the screens, the driver / client links, the phone app and the
+ * GPS device are all refused, and the background jobs skip the pump. (This router is mounted on the whole /api, so the
+ * guard is on the tanker paths only.) */
+tankerTrack.use(["/tanker-trips", "/tanker-places", "/tanker-settings", "/tanker-report", "/tanker-history", "/tanker-quick", "/tankers/:id/tracker-code", "/tankers/:id/device-imei"],
+  requireModule("tankers"));
+const OFF_MSG = "Tanker tracking is pump par band hai";
+const needOn = (t: number) => { if (!tankersModuleOn(t)) throw new AppError(403, OFF_MSG); };
 
 const MIN_GAP_MS = 20_000; // points closer together than this are dropped (the phone sends about one a minute)
 const MOVE_M = 150; // moved at least this far → the tanker is moving again
@@ -481,6 +488,7 @@ export function addPoints(r: any, points: z.infer<typeof pt>[], battery?: number
 const byToken = (token: string) => {
   const r = token.length >= 16 ? get("SELECT * FROM tanker_trips WHERE token=?", token) : null;
   if (!r) throw new AppError(404, "Link purana ya ghalat hai — manager se naya link lein");
+  needOn(r.tenant_id);
   return r;
 };
 const driverView = (r: any) => ({
@@ -515,6 +523,7 @@ tankerTrackPublic.get("/track-view/:token", h((req) => {
   const tok = req.params.token;
   const r = tok.length >= 16 ? get("SELECT * FROM tanker_trips WHERE client_token=?", tok) : null;
   if (!r) throw new AppError(404, "Link purana ya ghalat hai");
+  needOn(r.tenant_id);
   const v = view(r);
   return { tanker_no: r.tanker_no, to_place: r.to_place, client_name: r.client_name, status: r.status, state: v.state, product: r.product, litres: r.litres,
     last_lat: r.status === "running" ? r.last_lat : null, last_lng: r.status === "running" ? r.last_lng : null, last_at: r.last_at, minutes_since: v.minutes_since,
@@ -524,6 +533,7 @@ tankerTrackPublic.get("/track-view/:token", h((req) => {
 /** tanker_watch (every 10 minutes): silent phone, a halt at no known place, low battery, the client's ETA message,
  *  and a trip with an unknown stop whose delivery at the pump came short. */
 export async function tankerWatch(t: number) {
+  if (!tankersModuleOn(t)) return 0;
   const cfg = tankerCfg(t);
   let n = 0;
   for (const r of all("SELECT * FROM tanker_trips WHERE tenant_id=? AND status='running'", t)) {
@@ -573,6 +583,7 @@ export async function tankerWatch(t: number) {
 /** tanker_cleanup (daily): location points of trips closed more than N days ago are cleared; the trip, its stops,
  *  visits and events (the summary) stay. */
 export function tankerCleanup(t: number) {
+  if (!tankersModuleOn(t)) return 0;
   const cut = new Date(Date.now() - tankerCfg(t).keepDays * 86_400_000).toISOString();
   return run(`DELETE FROM tanker_pings WHERE trip_id IN (SELECT id FROM tanker_trips WHERE tenant_id=? AND status IN ('arrived','cancelled') AND COALESCE(arrived_at, created_at) < ?)`, t, cut).changes ?? 0;
 }
@@ -660,6 +671,7 @@ const traccar = h((req) => {
   if (code.length < 6 && raw.length < 6) throw new AppError(400, "device id missing");
   const tk = get("SELECT * FROM tankers WHERE tenant_id IS NOT NULL AND (tracker_code=? OR (device_imei IS NOT NULL AND device_imei=?))", code, raw);
   if (!tk) throw new AppError(404, "unknown device");
+  needOn(tk.tenant_id);
   deviceFlags(tk, { ignition, power, alarm });
   run("UPDATE tankers SET tracker_seen=?, battery=COALESCE(?, battery) WHERE id=?", now(), battery, tk.id);
   const trip = get("SELECT * FROM tanker_trips WHERE tenant_id=? AND (tanker_id=? OR (tanker_id IS NULL AND tanker_no=?)) AND status IN ('planned','running') ORDER BY id DESC LIMIT 1",

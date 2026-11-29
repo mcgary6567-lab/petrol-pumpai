@@ -18,7 +18,7 @@ const toneCls: Record<string, string> = { good: "border-l-emerald-500", warn: "b
 
 export default function Dashboard() {
   const { data, error, reload } = useApi<any>("/dashboard", 300_000);
-  const { can } = useAuth();
+  const { can, modules } = useAuth();
   useLiveEvents((e) => { if (e.type === "order") reload(); });
 
   const chart = useMemo(() => {
@@ -50,7 +50,7 @@ export default function Dashboard() {
       {can("reports.view") && <OwnerOverview />}
 
       <ManagerDesk k={k} />
-      {can("stock.manage") && <TankersNowCard />}
+      {can("stock.manage") && modules.tankers && <TankersNowCard />}
       {can("khata.manage") && <ParchiCard />}
 
       <Link to="/insights" className="block"><HealthCard compact /></Link>

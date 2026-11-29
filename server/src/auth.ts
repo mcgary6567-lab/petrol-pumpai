@@ -115,9 +115,9 @@ const INVESTOR_MODULE_PERMS = (p: string) => p.startsWith("investors.");
 const KHATA_MODULE_PERMS = (p: string) => p.startsWith("customers.") || p.startsWith("khata.") || p === "credit.set_limit"
   || p === "orders.manage" || p === "complaints.manage" || p === "campaigns.manage";
 const moduleOn = new Map<string, boolean>(); // "<module>:<tenant>" → on
-type ModuleKey = "module_wholesale" | "module_investors" | "module_pos" | "module_khata";
+type ModuleKey = "module_wholesale" | "module_investors" | "module_pos" | "module_khata" | "module_tankers";
 /** POS and Customers & khata are ON unless switched off; the paid add-ons (wholesale, investors) are OFF unless switched on. */
-const MODULE_DEFAULT: Record<ModuleKey, string> = { module_wholesale: "0", module_investors: "0", module_pos: "1", module_khata: "1" };
+const MODULE_DEFAULT: Record<ModuleKey, string> = { module_wholesale: "0", module_investors: "0", module_pos: "1", module_khata: "1", module_tankers: "0" };
 function moduleFlag(key: ModuleKey, t: number) {
   const k = `${key}:${t}`;
   let v = moduleOn.get(k);
@@ -129,13 +129,15 @@ const wholesaleModuleOn = (t: number) => moduleFlag("module_wholesale", t);
 const investorsModuleOn = (t: number) => moduleFlag("module_investors", t);
 const posModuleOn = (t: number) => moduleFlag("module_pos", t);
 const khataModuleOn = (t: number) => moduleFlag("module_khata", t);
+/** "Tanker tracking" (live map, trips, driver / Traccar / GPS-device tracking): a paid add-on — off unless switched on. */
+export const tankersModuleOn = (t: number) => moduleFlag("module_tankers", t);
 export const forgetModules = (t: number) => { for (const k of Object.keys(MODULE_DEFAULT)) moduleOn.delete(`${k}:${t}`); };
-export const modulesOf = (t: number) => ({ wholesale: wholesaleModuleOn(t), investors: investorsModuleOn(t), pos: posModuleOn(t), khata: khataModuleOn(t) });
+export const modulesOf = (t: number) => ({ wholesale: wholesaleModuleOn(t), investors: investorsModuleOn(t), pos: posModuleOn(t), khata: khataModuleOn(t), tankers: tankersModuleOn(t) });
 
 /** Route guard: the module must be on for this pump (POS counter, khata …). */
-export const requireModule = (m: "pos" | "khata" | "wholesale" | "investors") => (req: Request, _res: Response, next: NextFunction) => {
+export const requireModule = (m: "pos" | "khata" | "wholesale" | "investors" | "tankers") => (req: Request, _res: Response, next: NextFunction) => {
   if (!req.user || modulesOf(req.user.tenant_id)[m]) return next();
-  next(new AppError(403, `${m === "pos" ? "POS" : m === "khata" ? "Customers & khata" : m} module is pump ke liye band hai`));
+  next(new AppError(403, `${m === "pos" ? "POS" : m === "khata" ? "Customers & khata" : m === "tankers" ? "Tanker tracking" : m} module is pump ke liye band hai`));
 };
 
 export function allowed(tenantId: number, role: Role, perm: Permission): boolean {

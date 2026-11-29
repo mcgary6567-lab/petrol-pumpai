@@ -62,6 +62,7 @@ export default function Setup({ signup = false }: { signup?: boolean }) {
   const [doneUrl, setDoneUrl] = useState<string | null>(null); // SaaS: the pump's own sign-in link, shown once the pump is made
   const [wholesale, setWholesale] = useState(false); // "Wholesale & carriage" module — off unless this pump does wholesale supply
   const [investors, setInvestors] = useState(false);
+  const [tankers, setTankers] = useState(false); // "Tanker tracking" — paid add-on, off unless the pump runs its own tankers
   const [pos, setPos] = useState(true); // POS (counter sale) — most pumps sell at the counter
   const [khata, setKhata] = useState(true); // Customers & khata (udhaar) — most pumps give credit // "Investors" module — off unless the pump runs on investors' money
   const [err, setErr] = useState<string | null>(null);
@@ -148,7 +149,7 @@ export default function Setup({ signup = false }: { signup?: boolean }) {
               nozzles: t.meters.map((m) => ({ meter_no: ++no, label: m.label.trim() || undefined, totalizer: Number(m.totalizer) || 0 })) })) };
         }),
         prices: Object.fromEntries(used.map((p) => [p, Number(prices[p])])),
-        modules: { wholesale, investors, pos, khata },
+        modules: { wholesale, investors, pos, khata, tankers },
       } });
       try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
       await login(r.token);
@@ -226,6 +227,11 @@ export default function Setup({ signup = false }: { signup?: boolean }) {
               <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={investors} onChange={(e) => setInvestors(e.target.checked)} />
               <span className="text-sm"><span className="font-semibold">Investors module</span> — kya is pump mein investors ka paisa laga hai (capital, un ke paise se fuel ki deal, munafa ka batwara, investor portal)?
                 <span className="mt-0.5 block text-xs text-slate-500">Aam pump malik ke apne paise par chalta hai — isliye ye <b>band</b> rehta hai. Baad mein Go-live checklist se on ho sakta hai. · <span lang="ur" dir="rtl" className="font-urdu">سرمایہ کار ماڈیول</span></span></span>
+            </label>
+            <label className="mt-1 flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={tankers} onChange={(e) => setTankers(e.target.checked)} />
+              <span className="text-sm"><span className="font-semibold">🚚 Tanker tracking</span> — kya pump ke apne tanker hain jin ko naqshe par live dekhna hai (driver ka phone / Traccar app / gaadi wala GPS device, ETA, stops, alerts, history)?
+                <span className="mt-0.5 block text-xs text-slate-500">Yeh <b>extra (paid)</b> module hai — isliye <b>band</b> rehta hai. Baad mein zaroorat ho to support se on karwa sakte hain. · <span lang="ur" dir="rtl" className="font-urdu">ٹینکر ٹریکنگ</span></span></span>
             </label>
             <Hint>Phone, address, NTN, logo and social pages come on a later (optional) screen.</Hint>
           </>}

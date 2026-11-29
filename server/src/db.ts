@@ -1100,6 +1100,17 @@ export function migrate() {
     }
     run("INSERT INTO settings (tenant_id,key,value) VALUES (0,'mig_module_investors','1')");
   }
+  // "Tanker tracking" became a paid add-on: a pump that already uses it (trips, saved places, a phone code or GPS
+  // device) keeps it on; every other pump starts with it off
+  if (!get("SELECT value FROM settings WHERE tenant_id=0 AND key='mig_module_tankers'")) {
+    for (const t of all("SELECT id FROM tenants")) {
+      if (get("SELECT value FROM settings WHERE tenant_id=? AND key='module_tankers'", t.id)) continue;
+      const has = Boolean(get("SELECT 1 x FROM tanker_trips WHERE tenant_id=? LIMIT 1", t.id) || get("SELECT 1 x FROM tanker_places WHERE tenant_id=? LIMIT 1", t.id)
+        || get("SELECT 1 x FROM tankers WHERE tenant_id=? AND (tracker_code IS NOT NULL OR device_imei IS NOT NULL) LIMIT 1", t.id));
+      run("INSERT INTO settings (tenant_id,key,value) VALUES (?, 'module_tankers', ?)", t.id, has ? "1" : "0");
+    }
+    run("INSERT INTO settings (tenant_id,key,value) VALUES (0,'mig_module_tankers','1')");
+  }
   // a quantity typed into an item's Unit box ("10") is not a unit: back to pieces (the stock itself is entered via Stock in)
   db.exec("UPDATE shop_items SET unit='pc' WHERE TRIM(COALESCE(unit,''))='' OR unit NOT GLOB '*[A-Za-z]*'");
   // a client's back-dated payment straight to our depot used to land on the supplier's khata at the typing date: put the
