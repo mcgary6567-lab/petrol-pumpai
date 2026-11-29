@@ -17,8 +17,10 @@ const PLACE_ICON: Record<string, string> = { depot: "🏭", pump: "⛽", client:
 type Props = {
   trips: any[]; route?: any; sel?: number | null; onSel?: (id: number) => void; className?: string;
   places?: any[]; cursor?: number | null; onPick?: (p: { lat: number; lng: number }) => void; picked?: { lat: number; lng: number; radius_m?: number } | null;
+  /** several routes on one map (one tanker's day): each its own colour, with its stops */
+  routes?: { points: { lat: number; lng: number }[]; color: string; label: string; stops?: any[] }[];
 };
-export default function TankerMap({ trips, route, sel, onSel, className = "h-[360px] sm:h-[440px]", places = [], cursor = null, onPick, picked = null }: Props) {
+export default function TankerMap({ trips, route, sel, onSel, className = "h-[360px] sm:h-[440px]", places = [], cursor = null, onPick, picked = null, routes = [] }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
@@ -59,12 +61,23 @@ export default function TankerMap({ trips, route, sel, onSel, className = "h-[36
       if (cursor != null) L.marker(upto[upto.length - 1], { icon: pin("#7c3aed", t?.tanker_no ?? "") }).addTo(g);
       else if (t && t.status !== "running" && t.last_lat != null) L.marker([t.last_lat, t.last_lng], { icon: pin("#7c3aed", t.tanker_no) }).addTo(g);
     }
-    const key = `${sel}:${sel ? pts.length > 0 : all.length}:${places.length}`;
+    const multi: [number, number][] = [];
+    for (const r of routes) {
+      const ll = r.points.map((p) => [p.lat, p.lng] as [number, number]);
+      if (!ll.length) continue;
+      L.polyline(ll, { color: r.color, weight: 4, opacity: 0.85 }).bindTooltip(esc(r.label)).addTo(g);
+      L.circleMarker(ll[0], { radius: 5, color: r.color, fillOpacity: 1 }).bindTooltip(`${esc(r.label)} · shuru`).addTo(g);
+      L.marker(ll[ll.length - 1], { icon: pin(r.color, r.label) }).addTo(g);
+      for (const s of r.stops ?? []) L.circleMarker([s.lat, s.lng], { radius: 6, color: s.place_id ? "#0284c7" : "#dc2626", fillOpacity: 0.85 })
+        .bindTooltip(`${s.place_id ? esc(s.place_name ?? "") : "Anjaan jagah"} · ${Math.round(s.minutes)} min`).addTo(g);
+      multi.push(...ll);
+    }
+    const key = `${sel}:${sel ? pts.length > 0 : all.length}:${places.length}:${routes.length}:${multi.length}`;
     if (fitted.current !== key) {
-      const b = sel && pts.length ? pts : all.length ? all : places.map((p) => [p.lat, p.lng] as [number, number]);
+      const b = multi.length ? multi : sel && pts.length ? pts : all.length ? all : places.map((p) => [p.lat, p.lng] as [number, number]);
       if (b.length === 1) m.setView(b[0], 13); else if (b.length > 1) m.fitBounds(L.latLngBounds(b), { padding: [30, 30] });
       fitted.current = key;
     }
-  }, [trips, pts, sel, route, onSel, places, cursor, picked]);
+  }, [trips, pts, sel, route, onSel, places, cursor, picked, routes]);
   return <div ref={box} className={`relative z-0 w-full overflow-hidden rounded-xl border border-slate-200 ${className}`} aria-label="Tankers ka naqsha" />;
 }

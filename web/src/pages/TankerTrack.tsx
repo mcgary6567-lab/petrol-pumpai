@@ -31,7 +31,7 @@ export default function TankerTrack() {
   const [sel, setSel] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [link, setLink] = useState<any>(null);
-  const [tab, setTab] = useState<"live" | "done" | "report" | "places" | "settings">("live");
+  const [tab, setTab] = useState<"live" | "done" | "history" | "report" | "places" | "settings">("live");
   const route = useApi<any>(sel ? `/tanker-trips/${sel}` : null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [pick, setPick] = useState<{ lat: number; lng: number } | null>(null);
@@ -46,7 +46,7 @@ export default function TankerTrack() {
   if (!data) return <Loading />;
   const active: any[] = live?.active ?? data.active;
   const list = tab === "live" ? active : data.done;
-  const tabs = [["live", `Chal rahe (${active.length})`], ["done", "Mukammal"], ["report", "📊 Report"], ["places", `📍 Jagahen (${data.places.length})`], ["settings", "⚙️ Settings"]] as const;
+  const tabs = [["live", `Chal rahe (${active.length})`], ["done", "Mukammal"], ["history", "🕓 History"], ["report", "📊 Report"], ["places", `📍 Jagahen (${data.places.length})`], ["settings", "⚙️ Settings"]] as const;
   return (
     <div className="space-y-4">
       <PageHeader title="Tanker tracking" subtitle="Naqsha, rasta, ETA, stops aur alerts — driver ke phone se, foran update"
@@ -58,7 +58,7 @@ export default function TankerTrack() {
       {sel && route.data && <RoutePanel r={route.data} cursor={cursor} setCursor={setCursor} onClose={() => setSel(null)} />}
       <div className="flex flex-wrap gap-2">{tabs.map(([k, l]) => (
         <button key={k} onClick={() => setTab(k)} className={`rounded-full px-3 py-1.5 text-sm font-semibold ${tab === k ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-600"}`}>{l}</button>))}</div>
-      {tab === "report" ? <Report /> : tab === "places" ? <Places data={data} reload={reload} pick={pick} setPick={setPick} picking={picking} setPicking={setPicking} />
+      {tab === "history" ? <History data={data} onOpen={(id) => { setSel(id); window.scrollTo({ top: 0, behavior: "smooth" }); }} /> : tab === "report" ? <Report /> : tab === "places" ? <Places data={data} reload={reload} pick={pick} setPick={setPick} picking={picking} setPicking={setPicking} />
         : tab === "settings" ? <Settings s={data.settings} onSaved={reload} /> : <>
         {tab === "live" && data.idle?.length > 0 && <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">😴 Khaali tankers ({data.settings.idleDays}+ din se koi trip nahi): {data.idle.map((x: any) => `${x.number}${x.idle_days != null ? ` (${x.idle_days} din)` : " (kabhi nahi)"}`).join(", ")}</p>}
         {!list.length ? <Empty>{tab === "live" ? "Koi trip nahi chal raha. ＋ Naya trip se shuru karein." : "Abhi koi mukammal trip nahi."}</Empty> : (
@@ -222,6 +222,104 @@ function Settings({ s, onSaved }: { s: any; onSaved: () => void }) {
       </div>
       <button className="btn-primary" disabled={busy}>Save</button>
     </form>
+  );
+}
+
+/** History: every past trip with filters (quick ranges, dates, tanker, driver, place, status, only flagged, search), totals,
+ *  pages, Excel / print, and one tanker's whole day on one map. Tap a trip to see its route + replay on the map above. */
+const ROUTE_COLORS = ["#7c3aed", "#0284c7", "#ea580c", "#059669", "#db2777", "#ca8a04"];
+function History({ data, onOpen }: { data: any; onOpen: (id: number) => void }) {
+  const [f, setF] = useState({ from: daysAgo(6), to: pkToday(), tanker: "", driver: "", place: "", status: "all", flagged: false, q: "" });
+  const [page, setPage] = useState(1);
+  const [dayView, setDayView] = useState({ tanker: "", date: pkToday() });
+  const qs = (size = 25, pg = page) => new URLSearchParams({ from: f.from, to: f.to, status: f.status, page: String(pg), size: String(size),
+    ...(f.tanker ? { tanker: f.tanker } : {}), ...(f.driver ? { driver: f.driver } : {}), ...(f.place ? { place: f.place } : {}), ...(f.flagged ? { flagged: "1" } : {}), ...(f.q.trim() ? { q: f.q.trim() } : {}) }).toString();
+  const { data: h } = useApi<any>(`/tanker-history?${qs()}`);
+  const day = useApi<any>(dayView.tanker ? `/tanker-history/day?tanker=${encodeURIComponent(dayView.tanker)}&date=${dayView.date}` : null);
+  const set = (x: Partial<typeof f>) => { setF({ ...f, ...x }); setPage(1); };
+  const presets: [string, () => [string, string]][] = [["Aaj", () => [pkToday(), pkToday()]], ["Kal", () => [daysAgo(1), daysAgo(1)]], ["Pichle 7 din", () => [daysAgo(6), pkToday()]],
+    ["Pichla hafta", () => { const d = new Date(Date.now() + 5 * 3600_000); const dow = (d.getUTCDay() + 6) % 7; return [daysAgo(dow + 7), daysAgo(dow + 1)]; }],
+    ["Is mahine", () => [pkToday().slice(0, 8) + "01", pkToday()]],
+    ["Pichla mahina", () => { const d = new Date(Date.now() + 5 * 3600_000); const first = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)); const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 0)); return [first.toISOString().slice(0, 10), last.toISOString().slice(0, 10)]; }]];
+  const fetchAll = () => api<any>(`/tanker-history?${qs(5000, 1)}`).then((x) => x.rows as any[]);
+  const cols: [string, (r: any) => string][] = [["Shuru", (r) => tm(r.began)], ["Tanker", (r) => r.tanker_no], ["Driver", (r) => r.driver_name ?? ""], ["Se", (r) => r.from_place ?? ""], ["Tak", (r) => r.to_place ?? ""],
+    ["Status", (r) => (r.status === "arrived" ? (r.arrived_auto ? "Pohancha (khud)" : "Pohancha") : r.status === "cancelled" ? "Cancel" : "Chal raha")], ["Km", (r) => String(r.km)], ["Waqt", (r) => mins(r.minutes)],
+    ["Ruka", (r) => mins(r.stop_min)], ["Depot", (r) => (r.depot_min ? mins(r.depot_min) : "")], ["Anjaan stop", (r) => String(r.unknown_stops)], ["Over-speed", (r) => String(r.overspeed)], ["Raat", (r) => String(r.night)], ["Tez tareen", (r) => (r.max_kmh ? `${r.max_kmh} km/h` : "")]];
+  const excel = async () => {
+    const rows = await fetchAll();
+    const csv = [cols.map(([h]) => h), ...rows.map((r) => cols.map(([, g]) => g(r)))].map((l) => l.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" })); a.download = `tanker-history-${f.from}-${f.to}.csv`; a.click();
+  };
+  const print = async () => {
+    const rows = await fetchAll();
+    const esc = (x: string) => x.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] as string));
+    const w = window.open("", "_blank", "width=1100,height=800"); if (!w) return;
+    w.document.write(`<!doctype html><meta charset=utf-8><title>Tanker history</title><style>body{font:12px system-ui;margin:16px}h1{font-size:16px;margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #ccc;padding:4px 6px;text-align:left}th{background:#f1f5f9}</style>
+      <h1>Tanker history · ${esc(f.from)} → ${esc(f.to)}</h1><div>${h ? `${h.totals.trips} trips · ${h.totals.km} km · ${mins(h.totals.minutes)} · anjaan stops ${h.totals.unknown_stops} · over-speed ${h.totals.overspeed}` : ""}</div>
+      <table><tr>${cols.map(([c]) => `<th>${esc(c)}</th>`).join("")}</tr>${rows.map((r) => `<tr>${cols.map(([, g]) => `<td>${esc(g(r))}</td>`).join("")}</tr>`).join("")}</table><script>onload=()=>setTimeout(()=>print(),200)<\/script>`);
+    w.document.close();
+  };
+  const t = h?.totals;
+  return (
+    <div className="space-y-4">
+      <div className="card space-y-3 p-4">
+        <div className="flex flex-wrap gap-1.5">{presets.map(([l, fn]) => { const [a, b] = fn(); const on = f.from === a && f.to === b; return (
+          <button key={l} type="button" onClick={() => set({ from: a, to: b })} className={`rounded-full px-3 py-1 text-xs font-semibold ${on ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-600"}`}>{l}</button>); })}</div>
+        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          <Field label="Se"><input className="input" type="date" value={f.from} max={f.to} onChange={(e) => set({ from: e.target.value })} /></Field>
+          <Field label="Tak"><input className="input" type="date" value={f.to} min={f.from} onChange={(e) => set({ to: e.target.value })} /></Field>
+          <Field label="Tanker"><select className="input" value={f.tanker} onChange={(e) => set({ tanker: e.target.value })}><option value="">Sab</option>{(h?.tankers ?? []).map((x: string) => <option key={x}>{x}</option>)}</select></Field>
+          <Field label="Driver"><select className="input" value={f.driver} onChange={(e) => set({ driver: e.target.value })}><option value="">Sab</option>{(h?.drivers ?? []).map((x: string) => <option key={x}>{x}</option>)}</select></Field>
+          <Field label="Jagah"><select className="input" value={f.place} onChange={(e) => set({ place: e.target.value })}><option value="">Sab</option>{data.places.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+          <Field label="Status"><select className="input" value={f.status} onChange={(e) => set({ status: e.target.value })}><option value="all">Sab</option><option value="arrived">Pohancha</option><option value="cancelled">Cancel</option><option value="running">Chal raha</option></select></Field>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <input className="input !w-auto min-w-[14rem] flex-1" placeholder="Dhoondein: tanker, driver, jagah, client, note… · تلاش" value={f.q} onChange={(e) => set({ q: e.target.value })} />
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.flagged} onChange={(e) => set({ flagged: e.target.checked })} /> Sirf jin mein alert aaya</label>
+          <button type="button" className="btn-secondary !py-1.5 text-sm" onClick={excel}>📥 Excel</button>
+          <button type="button" className="btn-secondary !py-1.5 text-sm" onClick={print}>🖨 Print / PDF</button>
+        </div>
+      </div>
+      {t && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">{([["Trips", t.trips], ["Kul km", num(t.km, 1)], ["Kul waqt", mins(t.minutes)], ["Ruka", mins(t.stop_min)], ["Anjaan stops", t.unknown_stops], ["Over-speed", t.overspeed], ["Raat ko", t.night]] as [string, any][]).map(([l, v]) => (
+        <div key={l} className="rounded-xl border border-slate-200 bg-white px-3 py-2"><div className="text-xs text-slate-500">{l}</div><div className={`text-lg font-bold tabular-nums ${(l === "Anjaan stops" || l === "Over-speed" || l === "Raat ko") && Number(v) > 0 ? "text-rose-700" : ""}`}>{v}</div></div>))}</div>}
+      <div className="card overflow-x-auto">
+        {!h ? <Loading /> : !h.rows.length ? <p className="p-6 text-center text-sm text-slate-500">Is filter mein koi trip nahi.</p> : <table className="w-full text-sm">
+          <thead><tr>{["Shuru", "Tanker / driver", "Kahan se → tak", "Status", "Km", "Waqt", "Depot", "Alerts", ""].map((c) => <th key={c} className="th">{c}</th>)}</tr></thead>
+          <tbody>{h.rows.map((r: any) => (
+            <tr key={r.id} className="cursor-pointer hover:bg-slate-50" onClick={() => onOpen(r.id)}>
+              <td className="td whitespace-nowrap text-xs">{tm(r.began)}</td>
+              <td className="td"><b>{r.tanker_no}</b><div className="text-xs text-slate-500">{r.driver_name ?? "—"}</div></td>
+              <td className="td text-xs">{r.from_place ?? "—"} → {r.to_place ?? "—"}{r.client_name ? <div className="text-slate-500">{r.client_name}</div> : null}</td>
+              <td className="td text-xs">{r.status === "arrived" ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">Pohancha{r.arrived_auto ? " (khud)" : ""}</span> : r.status === "cancelled" ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">Cancel</span> : <span className="rounded-full bg-sky-100 px-2 py-0.5 text-sky-800">Chal raha</span>}</td>
+              <td className="td text-right tabular-nums">{num(r.km, 1)}</td>
+              <td className="td whitespace-nowrap text-xs">{mins(r.minutes)}<div className="text-slate-500">ruka {mins(r.stop_min)}</div></td>
+              <td className="td text-xs">{r.depot_min ? mins(r.depot_min) : "—"}</td>
+              <td className="td text-xs">{[r.unknown_stops ? `⏸×${r.unknown_stops}` : "", r.overspeed ? `🏎×${r.overspeed}` : "", r.night ? `🌙×${r.night}` : "", r.low_battery ? "🔋" : ""].filter(Boolean).join(" ") || <span className="text-emerald-700">✓</span>}</td>
+              <td className="td text-xs text-brand-700 underline">{r.points ? "Rasta →" : "rasta mit gaya"}</td>
+            </tr>))}</tbody></table>}
+      </div>
+      {h && h.pages > 1 && <div className="flex items-center justify-center gap-3 text-sm">
+        <button className="btn-secondary !py-1" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Pichla</button><span>Safha {h.page} / {h.pages}</span>
+        <button className="btn-secondary !py-1" disabled={page >= h.pages} onClick={() => setPage(page + 1)}>Agla →</button></div>}
+      <div className="card space-y-3 p-4">
+        <h3 className="font-semibold">🗓 Ek tanker ka poora din · <Ur>ایک دن</Ur></h3>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Tanker"><select className="input" value={dayView.tanker} onChange={(e) => setDayView({ ...dayView, tanker: e.target.value })}><option value="">— chunein —</option>{(h?.tankers ?? []).map((x: string) => <option key={x}>{x}</option>)}</select></Field>
+          <Field label="Din"><input className="input" type="date" value={dayView.date} max={pkToday()} onChange={(e) => setDayView({ ...dayView, date: e.target.value })} /></Field>
+          {day.data && <span className="pb-2 text-sm text-slate-600">{day.data.trips.length} trip · {num(day.data.trips.reduce((a: number, x: any) => a + (Number(x.trip.km) || 0), 0), 1)} km</span>}
+        </div>
+        {dayView.tanker && (!day.data ? <Loading /> : !day.data.trips.length ? <p className="text-sm text-slate-500">Is din is tanker ka koi trip nahi.</p> : <>
+          <Suspense fallback={<div className="h-80 rounded-xl bg-slate-100" />}><TankerMap trips={[]} className="h-80 sm:h-96" places={data.places}
+            routes={day.data.trips.map((x: any, i: number) => ({ points: x.points, stops: x.stops, color: ROUTE_COLORS[i % ROUTE_COLORS.length], label: `${i + 1}. ${hm(x.trip.started_at ?? x.trip.created_at)}` }))} /></Suspense>
+          <ul className="space-y-1 text-sm">{day.data.trips.map((x: any, i: number) => (
+            <li key={x.trip.id} className="flex flex-wrap items-center gap-2"><span className="h-3 w-3 rounded-full" style={{ background: ROUTE_COLORS[i % ROUTE_COLORS.length] }} />
+              <b>{hm(x.trip.started_at ?? x.trip.created_at)}</b> {x.trip.from_place ?? "—"} → {x.trip.to_place ?? "—"} · {num(x.trip.km, 1)} km · {dur(x.trip.started_at ?? x.trip.created_at, x.trip.arrived_at ?? x.trip.last_at)}
+              {x.stops.some((s: any) => !s.place_id) && <span className="text-xs font-semibold text-rose-700">⏸ anjaan stop</span>}
+              {!x.points.length && <span className="text-xs text-slate-500">(rasta mit gaya — {data.settings.keepDays} din se purana)</span>}
+              <button className="text-xs text-brand-700 underline" onClick={() => onOpen(x.trip.id)}>replay</button></li>))}</ul>
+        </>)}
+      </div>
+    </div>
   );
 }
 

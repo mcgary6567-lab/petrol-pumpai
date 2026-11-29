@@ -210,6 +210,62 @@ tankerTrack.get("/tanker-report", requirePerm("stock.manage"), h((req) => {
     totals: fin([...byTanker.values()].reduce((a, o) => { for (const k of Object.keys(o)) if (typeof o[k] === "number") a[k] = (a[k] ?? 0) + o[k]; return a; }, { name: "Kul" } as any)) };
 }));
 
+/* ---- history: every past trip, filtered (dates, tanker, driver, place, status, only flagged), page by page ---- */
+const histQuery = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  tanker: z.string().trim().max(30).optional(), driver: z.string().trim().max(60).optional(), place: z.coerce.number().int().optional(),
+  status: z.enum(["all", "arrived", "cancelled", "running"]).default("all"), flagged: z.coerce.number().int().optional(), q: z.string().trim().max(60).optional(),
+  page: z.coerce.number().int().min(1).default(1), size: z.coerce.number().int().min(1).max(5000).default(25),
+});
+const pkStartIso = (d: string) => new Date(Date.parse(`${d}T00:00:00+05:00`)).toISOString();
+export function tankerHistory(t: number, q: z.infer<typeof histQuery>) {
+  const where = ["x.tenant_id=?"], args: unknown[] = [t];
+  if (q.from) { where.push("COALESCE(x.started_at, x.created_at) >= ?"); args.push(pkStartIso(q.from)); }
+  if (q.to) { where.push("COALESCE(x.started_at, x.created_at) < ?"); args.push(new Date(Date.parse(pkStartIso(q.to)) + 86_400_000).toISOString()); }
+  if (q.tanker) { where.push("REPLACE(REPLACE(x.tanker_no,'-',''),' ','') = ?"); args.push(q.tanker.toUpperCase().replace(/[^A-Z0-9]/g, "")); }
+  if (q.driver) { where.push("LOWER(COALESCE(x.driver_name,'')) = ?"); args.push(q.driver.toLowerCase()); }
+  if (q.place) { where.push("(x.from_place_id=? OR x.to_place_id=? OR EXISTS (SELECT 1 FROM tanker_visits v WHERE v.trip_id=x.id AND v.place_id=?))"); args.push(q.place, q.place, q.place); }
+  if (q.status === "running") where.push("x.status IN ('planned','running')"); else if (q.status !== "all") { where.push("x.status=?"); args.push(q.status); }
+  if (q.q) { where.push("(LOWER(x.tanker_no || ' ' || COALESCE(x.driver_name,'') || ' ' || COALESCE(x.from_place,'') || ' ' || COALESCE(x.to_place,'') || ' ' || COALESCE(x.client_name,'') || ' ' || COALESCE(x.note,'')) LIKE ?)"); args.push(`%${q.q.toLowerCase()}%`); }
+  const sel = `SELECT x.id, x.tanker_no, x.driver_name, x.from_place, x.to_place, x.client_name, x.product, x.litres, x.status, x.arrived_auto, x.created_at, x.started_at, x.arrived_at, x.last_at, x.km, x.max_speed,
+      COALESCE(x.started_at, x.created_at) began,
+      (julianday(COALESCE(x.arrived_at, x.last_at, x.started_at, x.created_at)) - julianday(COALESCE(x.started_at, x.created_at))) * 1440 minutes,
+      (SELECT COUNT(*) FROM tanker_stops s WHERE s.trip_id=x.id AND s.place_id IS NULL) unknown_stops,
+      (SELECT COALESCE(SUM(s.minutes),0) FROM tanker_stops s WHERE s.trip_id=x.id) stop_min,
+      (SELECT COUNT(*) FROM tanker_events e WHERE e.trip_id=x.id AND e.kind='overspeed') overspeed,
+      (SELECT COUNT(*) FROM tanker_events e WHERE e.trip_id=x.id AND e.kind='night') night,
+      (SELECT COUNT(*) FROM tanker_events e WHERE e.trip_id=x.id AND e.kind='low_battery') low_battery,
+      (SELECT COALESCE(SUM((julianday(COALESCE(v.out_at, x.arrived_at, x.last_at)) - julianday(v.in_at)) * 1440),0) FROM tanker_visits v JOIN tanker_places p ON p.id=v.place_id WHERE v.trip_id=x.id AND p.kind='depot') depot_min,
+      (SELECT COUNT(*) FROM tanker_pings g WHERE g.trip_id=x.id) points
+    FROM tanker_trips x WHERE ${where.join(" AND ")}`;
+  let rows = all(`${sel} ORDER BY began DESC, x.id DESC`, ...(args as []));
+  if (q.flagged) rows = rows.filter((r) => r.unknown_stops || r.overspeed || r.night || r.low_battery);
+  const r1 = (n: unknown) => Math.round((Number(n) || 0) * 10) / 10;
+  const totals = { trips: rows.length, km: r1(rows.reduce((a, r) => a + (Number(r.km) || 0), 0)), minutes: Math.round(rows.reduce((a, r) => a + Math.max(0, Number(r.minutes) || 0), 0)),
+    stop_min: Math.round(rows.reduce((a, r) => a + (Number(r.stop_min) || 0), 0)), unknown_stops: rows.reduce((a, r) => a + Number(r.unknown_stops), 0),
+    overspeed: rows.reduce((a, r) => a + Number(r.overspeed), 0), night: rows.reduce((a, r) => a + Number(r.night), 0),
+    arrived: rows.filter((r) => r.status === "arrived").length, cancelled: rows.filter((r) => r.status === "cancelled").length, auto: rows.filter((r) => r.arrived_auto).length };
+  const pages = Math.max(1, Math.ceil(rows.length / q.size));
+  const page = Math.min(q.page, pages);
+  return { rows: rows.slice((page - 1) * q.size, page * q.size).map((r) => ({ ...r, km: r1(r.km), minutes: Math.max(0, Math.round(Number(r.minutes) || 0)), stop_min: Math.round(Number(r.stop_min) || 0),
+      depot_min: Math.round(Number(r.depot_min) || 0), max_kmh: r.max_speed ? Math.round(r.max_speed * 3.6) : null })),
+    totals, page, pages, size: q.size,
+    tankers: all("SELECT DISTINCT tanker_no FROM tanker_trips WHERE tenant_id=? ORDER BY tanker_no", t).map((x) => x.tanker_no as string),
+    drivers: all("SELECT DISTINCT driver_name FROM tanker_trips WHERE tenant_id=? AND driver_name IS NOT NULL ORDER BY driver_name", t).map((x) => x.driver_name as string) };
+}
+tankerTrack.get("/tanker-history", requirePerm("stock.manage"), h((req) => tankerHistory(tid(req), parse(histQuery, req.query))));
+/** One tanker's day: every trip it made that day with its route and stops, for one map. */
+tankerTrack.get("/tanker-history/day", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req);
+  const q = parse(z.object({ tanker: z.string().trim().min(2).max(30), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.query);
+  const key = q.tanker.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const trips = all(`SELECT * FROM tanker_trips WHERE tenant_id=? AND REPLACE(REPLACE(tanker_no,'-',''),' ','')=? AND COALESCE(started_at, created_at) < ? AND COALESCE(arrived_at, last_at, created_at) >= ?
+      ORDER BY COALESCE(started_at, created_at)`, t, key, new Date(Date.parse(pkStartIso(q.date)) + 86_400_000).toISOString(), pkStartIso(q.date));
+  return { tanker: q.tanker.toUpperCase(), date: q.date, trips: trips.map((r) => ({ trip: view(r),
+    points: all("SELECT lat, lng, speed, at FROM tanker_pings WHERE trip_id=? ORDER BY at, id LIMIT 5000", r.id),
+    stops: all("SELECT s.*, p.name place_name, p.kind place_kind FROM tanker_stops s LEFT JOIN tanker_places p ON p.id=s.place_id WHERE s.trip_id=? ORDER BY s.from_at", r.id) })) };
+}));
+
 tankerTrack.get("/tanker-trips/:id", requirePerm("stock.manage"), h((req) => {
   const r = ownTrip(tid(req), Number(req.params.id));
   return { trip: view(r), points: all("SELECT lat, lng, speed, at FROM tanker_pings WHERE trip_id=? ORDER BY at, id LIMIT 5000", r.id),

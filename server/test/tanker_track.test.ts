@@ -234,3 +234,32 @@ test("Tanker tracking extras: places + auto arrive, depot wait, stops, over-spee
   assert.ok(db.get("SELECT COUNT(*) n FROM tanker_stops WHERE trip_id=?", trip.id)!.n >= 2);
   ok(await call("manager", "DELETE", `/api/tanker-places/${depot.id}`), "remove place");
 });
+
+test("Tanker history: filters (dates, tanker, driver, status, flagged, search), totals, pages, one tanker's day", async () => {
+  const day = (n: number) => new Date(Date.now() + 5 * 3600_000 - n * 86_400_000).toISOString().slice(0, 10);
+  assert.equal((await call("salesman", "GET", "/api/tanker-history")).status, 403);
+  const all = ok(await call("manager", "GET", `/api/tanker-history?from=${day(30)}&to=${day(0)}&size=500`), "all");
+  assert.ok(all.totals.trips >= 4, `trips ${all.totals.trips}`);
+  assert.equal(all.rows.length, all.totals.trips);
+  assert.ok(all.tankers.includes("TLR-5820") && all.drivers.includes("Aslam"));
+  // tanker filter (loose spelling), driver filter, status, search
+  const one = ok(await call("manager", "GET", "/api/tanker-history?tanker=tlr%205820"), "tanker");
+  assert.ok(one.rows.length >= 1 && one.rows.every((r: any) => r.tanker_no === "TLR-5820"));
+  assert.ok(ok(await call("manager", "GET", "/api/tanker-history?driver=aslam"), "driver").rows.every((r: any) => r.driver_name === "Aslam"));
+  const canc = ok(await call("manager", "GET", "/api/tanker-history?status=cancelled"), "cancelled");
+  assert.ok(canc.rows.length >= 1 && canc.rows.every((r: any) => r.status === "cancelled"));
+  assert.ok(ok(await call("manager", "GET", "/api/tanker-history?q=machike"), "search").rows.length >= 1);
+  // only trips with an alert: the extras trip had over-speed / unknown stop
+  const fl = ok(await call("manager", "GET", "/api/tanker-history?flagged=1"), "flagged");
+  assert.ok(fl.rows.length >= 1 && fl.rows.every((r: any) => r.unknown_stops || r.overspeed || r.night || r.low_battery));
+  assert.ok(fl.rows.some((r: any) => r.depot_min >= 50 && r.unknown_stops >= 1 && r.km > 20 && r.overspeed >= 1));
+  assert.ok(fl.rows.every((r: any) => r.minutes >= 0), "never a negative trip time");
+  // pages
+  const p1 = ok(await call("manager", "GET", "/api/tanker-history?size=2&page=1"), "p1"), p2 = ok(await call("manager", "GET", "/api/tanker-history?size=2&page=2"), "p2");
+  assert.equal(p1.rows.length, 2); assert.ok(p1.pages >= 2); assert.notEqual(p1.rows[0].id, p2.rows[0].id);
+  // nothing in a range long ago
+  assert.equal(ok(await call("manager", "GET", "/api/tanker-history?from=2020-01-01&to=2020-01-31"), "old").totals.trips, 0);
+  // one tanker's day: its trips with routes
+  const d = ok(await call("manager", "GET", `/api/tanker-history/day?tanker=TLR-5820&date=${day(0)}`), "day");
+  assert.ok(d.trips.length >= 1 && d.trips.every((x: any) => x.trip.tanker_no === "TLR-5820"));
+});
