@@ -89,6 +89,7 @@ function view(r: any) {
   const flags = all("SELECT kind, COUNT(*) n FROM tanker_events WHERE trip_id=? GROUP BY kind", r.id).reduce((a: Record<string, number>, x) => { a[x.kind as string] = x.n as number; return a; }, {});
   return { ...r, token: undefined, client_token: undefined, link_token: r.token, client_link_token: r.client_token, state,
     minutes_since: lastMs ? Math.round((nowMs - lastMs) / 60_000) : null,
+    waiting_min: state === "planned" || state === "waiting" ? Math.max(0, Math.round((nowMs - Date.parse(r.started_at ?? r.created_at)) / 60_000)) : null,
     stopped_min: state === "stopped" && movedMs != null ? Math.round((nowMs - movedMs) / 60_000) : null,
     at_place: inPlace ? { name: inPlace.name, kind: inPlace.kind } : null, depot_wait_min: Math.round(depot), flags, ...etaOf(r) };
 }
@@ -97,7 +98,9 @@ const activeTrips = (t: number) => all("SELECT * FROM tanker_trips WHERE tenant_
 tankerTrack.get("/tanker-trips", requirePerm("stock.manage"), h((req) => {
   const t = tid(req);
   const cfg = tankerCfg(t);
-  const done = all("SELECT * FROM tanker_trips WHERE tenant_id=? AND status IN ('arrived','cancelled') ORDER BY id DESC LIMIT 60", t).map(view);
+  // recently closed (2 days) for the live screen; everything older is in History
+  const done = all("SELECT * FROM tanker_trips WHERE tenant_id=? AND status IN ('arrived','cancelled') AND COALESCE(arrived_at, created_at) >= ? ORDER BY COALESCE(arrived_at, created_at) DESC LIMIT 30",
+    t, new Date(Date.now() - 2 * 86_400_000).toISOString()).map(view);
   const tankers = all(`SELECT tk.id, tk.number, tk.driver_id, tk.tracker_code, tk.tracker_seen, tk.battery, tk.last_lat, tk.last_lng, tk.last_at, d.name driver_name, d.phone driver_phone,
       (SELECT MAX(COALESCE(arrived_at, created_at)) FROM tanker_trips x WHERE x.tenant_id=tk.tenant_id AND (x.tanker_id=tk.id OR x.tanker_no=UPPER(tk.number))) last_trip,
       (SELECT COUNT(*) FROM tanker_trips x WHERE x.tenant_id=tk.tenant_id AND (x.tanker_id=tk.id OR x.tanker_no=UPPER(tk.number)) AND x.status IN ('planned','running')) on_trip
@@ -156,12 +159,16 @@ tankerTrack.patch("/tanker-places/:id", requirePerm("stock.manage"), h((req) => 
   const pl = get("SELECT * FROM tanker_places WHERE id=? AND tenant_id=?", Number(req.params.id), t);
   if (!pl) throw new AppError(404, "Jagah nahi mili");
   const v = { ...pl, ...b };
-  run("UPDATE tanker_places SET name=?, kind=?, lat=?, lng=?, radius_m=? WHERE id=?", v.name, v.kind, v.lat, v.lng, v.radius_m, pl.id); bump(t);
+  run("UPDATE tanker_places SET name=?, kind=?, lat=?, lng=?, radius_m=? WHERE id=?", v.name, v.kind, v.lat, v.lng, v.radius_m, pl.id);
+  audit(t, req.user!, "tanker_place.update", `place:${pl.id}`, b); bump(t);
   return get("SELECT * FROM tanker_places WHERE id=?", pl.id);
 }));
 tankerTrack.delete("/tanker-places/:id", requirePerm("stock.manage"), h((req) => {
   const t = tid(req);
-  run("UPDATE tanker_places SET active=0 WHERE id=? AND tenant_id=?", Number(req.params.id), t); bump(t);
+  const pl = get("SELECT * FROM tanker_places WHERE id=? AND tenant_id=? AND active=1", Number(req.params.id), t);
+  if (!pl) throw new AppError(404, "Jagah nahi mili");
+  run("UPDATE tanker_places SET active=0 WHERE id=?", pl.id);
+  audit(t, req.user!, "tanker_place.remove", `place:${pl.id}`, { name: pl.name }); bump(t);
   return { ok: true };
 }));
 
@@ -329,14 +336,17 @@ tankerTrack.post("/tanker-trips/:id/repeat", requirePerm("stock.manage"), h((req
 export function usualRoutes(t: number, limit = 12) {
   const since = new Date(Date.now() - 90 * 86_400_000).toISOString();
   const rows = all(`SELECT tanker_no, COALESCE(from_place_id, -1) fp, COALESCE(from_place,'') fn, COALESCE(to_place_id, -1) tp, COALESCE(to_place,'') tn, COUNT(*) times, MAX(id) last_id, MAX(created_at) last_at
-      FROM tanker_trips WHERE tenant_id=? AND status<>'cancelled' AND created_at >= ? AND (from_place IS NOT NULL OR to_place IS NOT NULL)
+      FROM tanker_trips WHERE tenant_id=? AND status='arrived' AND created_at >= ? AND (from_place IS NOT NULL OR to_place IS NOT NULL)
       GROUP BY tanker_no, fp, fn, tp, tn ORDER BY times DESC, last_at DESC`, t, since);
   const busy = new Set(all("SELECT tanker_no FROM tanker_trips WHERE tenant_id=? AND status IN ('planned','running')", t).map((x) => x.tanker_no as string));
-  return rows.slice(0, limit).map((r) => {
+  const per = new Map<string, number>();
+  // a tanker on the road now can't start another trip → left out; at most 2 routes per tanker
+  const pick = rows.filter((r) => !busy.has(r.tanker_no as string)).filter((r) => { const n = per.get(r.tanker_no as string) ?? 0; per.set(r.tanker_no as string, n + 1); return n < 2; }).slice(0, limit);
+  return pick.map((r) => {
     const last = get("SELECT * FROM tanker_trips WHERE id=?", r.last_id)!;
     const traccar = last.tanker_id ? Boolean(get("SELECT tracker_code FROM tankers WHERE id=? AND tracker_code IS NOT NULL", last.tanker_id)) : false;
     return { trip_id: r.last_id, tanker_no: r.tanker_no, from_place: last.from_place, to_place: last.to_place, driver_name: last.driver_name, client_name: last.client_name,
-      product: last.product, litres: last.litres, times: r.times, last_at: r.last_at, busy: busy.has(r.tanker_no as string), traccar };
+      product: last.product, litres: last.litres, times: r.times, last_at: r.last_at, busy: false, traccar };
   });
 }
 tankerTrack.get("/tanker-quick", requirePerm("stock.manage"), h((req) => usualRoutes(tid(req))));
@@ -360,7 +370,7 @@ tankerTrack.post("/tanker-trips/:id/:act(arrive|cancel|new-link)", requirePerm("
   if (act === "new-link") { run("UPDATE tanker_trips SET token=? WHERE id=?", newToken(), r.id); return view(get("SELECT * FROM tanker_trips WHERE id=?", r.id)); }
   if (r.status === "arrived" || r.status === "cancelled") throw new AppError(400, "Trip pehle hi band hai");
   if (act === "arrive") closeTrip(r, "manager");
-  else { run("UPDATE tanker_trips SET status='cancelled', arrived_at=? WHERE id=?", now(), r.id); bump(t); }
+  else { const at = now(); run("UPDATE tanker_trips SET status='cancelled', arrived_at=? WHERE id=?", at, r.id); run("UPDATE tanker_visits SET out_at=? WHERE trip_id=? AND out_at IS NULL", at, r.id); bump(t); }
   audit(t, req.user!, `tanker_trip.${act}`, `trip:${r.id}`, { tanker: r.tanker_no });
   return view(get("SELECT * FROM tanker_trips WHERE id=?", r.id));
 }));

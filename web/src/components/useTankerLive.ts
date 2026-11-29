@@ -13,6 +13,8 @@ export function useTankerLive(enabled = true) {
     let alive = true, v: number | null = null;
     (async () => {
       while (alive) {
+        // a hidden tab asks nothing; it catches up the moment it is shown again
+        if (document.hidden) { await new Promise<void>((res) => { const f = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", f); res(); } }; document.addEventListener("visibilitychange", f); }); v = null; if (!alive) break; }
         try {
           const r: { version: number; active: any[] } = await api<{ version: number; active: any[] }>(`/tanker-trips/live${v != null ? `?v=${v}` : ""}`);
           if (!alive) break;

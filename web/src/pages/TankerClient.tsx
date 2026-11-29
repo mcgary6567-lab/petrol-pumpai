@@ -13,8 +13,10 @@ export default function TankerClient() {
   const [err, setErr] = useState("");
   useEffect(() => {
     let alive = true;
-    const load = () => api(`/track-view/${token}`).then((x) => { if (alive) { setD(x); setErr(""); } }).catch((e) => { if (alive) setErr(e.message); });
-    load(); const id = setInterval(load, 30_000);
+    let id = 0;
+    // stop asking once the trip is over
+    const load = () => api<any>(`/track-view/${token}`).then((x) => { if (alive) { setD(x); setErr(""); if (x.status === "arrived" || x.status === "cancelled") clearInterval(id); } }).catch((e) => { if (alive) setErr(e.message); });
+    load(); id = window.setInterval(load, 30_000);
     return () => { alive = false; clearInterval(id); };
   }, [token]);
   if (err && !d) return <div className="min-h-screen bg-slate-100 p-4"><div className="mx-auto max-w-md rounded-2xl bg-white p-6 text-center shadow"><div className="text-5xl">⚠️</div><p className="mt-3 font-semibold">{err}</p></div></div>;

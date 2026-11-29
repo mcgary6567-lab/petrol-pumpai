@@ -153,8 +153,9 @@ test("Tanker tracking extras: places + auto arrive, depot wait, stops, over-spee
   const pump = ok(await call("manager", "POST", "/api/tanker-places", { name: "Apna pump", kind: "pump", lat: 31.60, lng: 74.20, radius_m: 300 }), "pump");
   assert.equal((await call("salesman", "POST", "/api/tanker-places", { name: "X", lat: 1, lng: 1 })).status, 403);
   // night window = the current Pakistan hour, so this trip "drives at night"
-  const hr = new Date(Date.now() + 5 * 3600_000).getUTCHours();
-  ok(await call("manager", "PUT", "/api/tanker-settings", { speed: 60, nightFrom: hr, nightTo: (hr + 1) % 24, stopMin: 20 }), "settings");
+  // (from the hour of 70 min ago to the next hour — so it holds whatever minute the test runs at)
+  const hr = new Date(Date.now() + 5 * 3600_000 - 70 * 60_000).getUTCHours();
+  ok(await call("manager", "PUT", "/api/tanker-settings", { speed: 60, nightFrom: hr, nightTo: (new Date(Date.now() + 5 * 3600_000).getUTCHours() + 1) % 24, stopMin: 20 }), "settings");
   const tk = db.get("SELECT id, number FROM tankers WHERE tenant_id=1 AND active=1 ORDER BY id DESC LIMIT 1") as any;
   db.run("UPDATE tanker_trips SET status='cancelled' WHERE tenant_id=1 AND status IN ('planned','running')");
   const trip = ok(await call("manager", "POST", "/api/tanker-trips", { tanker_id: tk.id, from_place_id: depot.id, to_place_id: pump.id, client_name: "Okara client", client_phone: "03001112223" }), "trip");
@@ -288,7 +289,7 @@ test("One-click trips: usual routes, Dobara (repeat), and the automatic trip whe
   assert.deepEqual([r.tanker_no, r.driver_name, r.from_place, r.to_place, r.product, r.litres, r.status], [tk.no, "Rafiq", "Rpt depot", "Rpt pump", "HSD", 20002, "planned"]);
   assert.ok(r.link_token);
   assert.equal((await call("manager", "POST", `/api/tanker-trips/${q[0].trip_id}/repeat`, {})).status, 400, "already on a trip");
-  assert.equal(ok(await call("manager", "GET", "/api/tanker-quick"), "busy").find((x: any) => x.tanker_no === tk.no).busy, true);
+  assert.equal(ok(await call("manager", "GET", "/api/tanker-quick"), "busy").find((x: any) => x.tanker_no === tk.no), undefined, "a tanker on the road is not offered");
   ok(await call("manager", "POST", `/api/tanker-trips/${r.id}/cancel`, {}), "cancel");
 
   // the automatic trip: off by default → only the no-trip alert
