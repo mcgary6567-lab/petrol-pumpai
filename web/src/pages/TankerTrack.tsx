@@ -99,7 +99,7 @@ export default function TankerTrack() {
       {tab === "history" ? <History data={data} onRepeat={again} busy={busy} onOpen={openTrip} />
         : tab === "report" ? <Report />
         : tab === "places" ? <Places data={data} reload={reload} pick={pick} setPick={setPick} picking={picking} setPicking={setPicking} />
-        : tab === "settings" ? <div className="space-y-4"><Settings s={data.settings} onSaved={reload} /><TraccarSetup tankers={tankers} onChange={reload} /><DeviceSetup tankers={tankers} onChange={reload} /></div>
+        : tab === "settings" ? <div className="space-y-4"><Settings s={data.settings} onSaved={reload} /><FleetSetup tankers={tankers} drivers={data.drivers} onChange={reload} /><TraccarSetup tankers={tankers} onChange={reload} /><DeviceSetup tankers={tankers} onChange={reload} /></div>
         : <>
           <QuickTrips rows={quick.data ?? []} busy={busy} onGo={again} />
           {!shown.length ? <Empty>{show !== "all" ? "Is haalat mein koi tanker nahi." : quick.data?.length ? "Koi trip nahi chal raha. Upar ⚡ se ek click mein, ya ＋ Naya trip." : "Koi trip nahi chal raha. ＋ Naya trip se shuru karein."}</Empty> : (
@@ -566,7 +566,7 @@ function TraccarSetup({ tankers, onChange }: { tankers: any[]; onChange: () => v
         <li><b>Service status</b> ON. Phone mein location <b>"Allow all the time"</b> aur app ko battery saver se bahar rakhein.</li>
         <li>Bas. Jab us tanker ka trip bana ho, location khud us trip par aati hai — phone lock ho tab bhi. Trip na ho to sirf "app juda hai" dikhta hai.</li>
       </ol>
-      {!tankers.length ? <p className="mt-3 text-sm text-slate-500">Tanker register khaali hai — Wholesale → Fleet mein tanker add karein, phir yahan code banayein.</p> : (
+      {!tankers.length ? <p className="mt-3 text-sm text-slate-500">Abhi koi tanker register nahi — upar "🚚 Tanker aur driver" mein add karein, phir yahan code banayein.</p> : (
         <div className="mt-3 overflow-x-auto"><table className="w-full text-sm">
           <thead><tr><th className="th">Tanker</th><th className="th">Device code</th><th className="th">Aakhri signal</th><th className="th" /></tr></thead>
           <tbody>{tankers.map((t: any) => (
@@ -639,7 +639,7 @@ function DeviceSetup({ tankers, onChange }: { tankers: any[]; onChange: () => vo
             <p className="mt-1">Device ka <b>uniqueId</b> (IMEI) wahi rakhein jo yahan jora hai. Ignition, power, SOS bhi saath aate hain.</p></details>
         </div>
         <div className="order-first lg:order-none">
-          {!tankers.length ? <p className="text-sm text-slate-500">Tanker register khaali hai — Wholesale → Fleet mein tanker add karein.</p> : (
+          {!tankers.length ? <p className="text-sm text-slate-500">Abhi koi tanker register nahi — upar "🚚 Tanker aur driver" mein add karein.</p> : (
             <div className="overflow-x-auto"><table className="w-full text-sm">
               <thead><tr><th className="th">Tanker</th><th className="th">Device IMEI</th><th className="th hidden sm:table-cell">Haal</th></tr></thead>
               <tbody>{tankers.map((t: any) => (
@@ -656,5 +656,59 @@ function DeviceSetup({ tankers, onChange }: { tankers: any[]; onChange: () => vo
         </div>
       </div>
     </details>
+  );
+}
+
+/** Tankers and drivers on file (the same register as Wholesale → Fleet), so a pump with only Tanker tracking can add
+ *  them too. A tanker on file can get a Traccar code or a GPS device, and its driver fills in new trips by himself. */
+function FleetSetup({ tankers, drivers, onChange }: { tankers: any[]; drivers: any[]; onChange: () => void }) {
+  const { run, busy } = useAction();
+  const [t, setT] = useState({ number: "", capacity_l: "", driver_id: "" });
+  const [d, setD] = useState({ name: "", phone: "" });
+  const addTanker = async (e: React.FormEvent) => { e.preventDefault();
+    if (await run(() => api("/tanker-fleet/tankers", { body: { number: t.number, capacity_l: Number(t.capacity_l) > 0 ? Number(t.capacity_l) : null, driver_id: t.driver_id ? Number(t.driver_id) : null } }), "Tanker add ho gaya")) { setT({ number: "", capacity_l: "", driver_id: "" }); onChange(); } };
+  const addDriver = async (e: React.FormEvent) => { e.preventDefault();
+    if (await run(() => api("/tanker-fleet/drivers", { body: { name: d.name, phone: d.phone || null } }), "Driver add ho gaya")) { setD({ name: "", phone: "" }); onChange(); } };
+  const patchT = (id: number, body: any, msg: string) => run(() => api(`/tanker-fleet/tankers/${id}`, { method: "PATCH", body }), msg).then(onChange);
+  const patchD = (id: number, body: any, msg: string) => run(() => api(`/tanker-fleet/drivers/${id}`, { method: "PATCH", body }), msg).then(onChange);
+  return (
+    <div className="card space-y-4 p-4">
+      <div><h3 className="font-semibold">🚚 Tanker aur driver · <Ur>ٹینکر اور ڈرائیور</Ur></h3>
+        <p className="text-xs text-slate-500">Apne tanker aur driver yahan ek dafa add karein. Phir naya trip banate waqt sirf chunna parta hai, aur tanker par 📱 Traccar app ya 🛰 GPS device lag sakta hai.</p></div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div>
+          <div className="mb-1 text-xs font-semibold text-slate-500">TANKERS ({tankers.length})</div>
+          {tankers.length ? <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">{tankers.map((x: any) => (
+            <li key={x.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+              <b className="min-w-[6rem]">🚚 {x.number}</b>
+              <span className="text-xs text-slate-500">{x.capacity_l ? `${num(x.capacity_l)} L` : ""}</span>
+              <select className="input ml-auto !w-auto !py-1 text-xs" aria-label={`${x.number} driver`} value={x.driver_id ?? ""} disabled={busy}
+                onChange={(e) => patchT(x.id, { driver_id: e.target.value ? Number(e.target.value) : null }, "Driver badal gaya")}>
+                <option value="">— driver nahi —</option>{drivers.map((y: any) => <option key={y.id} value={y.id}>{y.name}</option>)}</select>
+              <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${x.number} list se hatayein? (Purane trips mehfooz rahenge)`)) patchT(x.id, { active: false }, "Tanker hata diya"); }}>hatayein</button>
+            </li>))}</ul> : <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Abhi koi tanker nahi.</p>}
+          <form onSubmit={addTanker} className="mt-2 flex flex-wrap items-end gap-2">
+            <Field label="Tanker number"><input className="input !w-32 uppercase" required minLength={2} value={t.number} onChange={(e) => setT({ ...t, number: e.target.value })} placeholder="TLR-5820" /></Field>
+            <Field label="Capacity (L)"><input className="input !w-28" type="number" min={0} value={t.capacity_l} onChange={(e) => setT({ ...t, capacity_l: e.target.value })} placeholder="25000" /></Field>
+            <Field label="Driver"><select className="input !w-auto" value={t.driver_id} onChange={(e) => setT({ ...t, driver_id: e.target.value })}><option value="">—</option>{drivers.map((y: any) => <option key={y.id} value={y.id}>{y.name}</option>)}</select></Field>
+            <button className="btn-primary" disabled={busy || t.number.trim().length < 2}>＋ Tanker</button>
+          </form>
+        </div>
+        <div>
+          <div className="mb-1 text-xs font-semibold text-slate-500">DRIVERS ({drivers.length})</div>
+          {drivers.length ? <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">{drivers.map((y: any) => (
+            <li key={y.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+              <b className="flex-1">👤 {y.name}</b>
+              {y.phone ? <a className="text-xs text-slate-600 underline" href={`tel:${y.phone}`}>{y.phone}</a> : <span className="text-xs text-slate-400">phone nahi</span>}
+              <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${y.name} ko list se hatayein?`)) patchD(y.id, { active: false }, "Driver hata diya"); }}>hatayein</button>
+            </li>))}</ul> : <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Abhi koi driver nahi.</p>}
+          <form onSubmit={addDriver} className="mt-2 flex flex-wrap items-end gap-2">
+            <Field label="Naam"><input className="input !w-40" required minLength={2} value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></Field>
+            <Field label="Phone (WhatsApp)"><input className="input !w-36" inputMode="tel" value={d.phone} onChange={(e) => setD({ ...d, phone: e.target.value })} placeholder="03xx xxxxxxx" /></Field>
+            <button className="btn-primary" disabled={busy || d.name.trim().length < 2}>＋ Driver</button>
+          </form>
+        </div>
+      </div>
+    </div>
   );
 }

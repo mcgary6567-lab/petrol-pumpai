@@ -253,6 +253,18 @@ test("Tanker tracking module: OFF for a new pump (paid add-on); the super-admin 
   ok(await call(p, "POST", `/api/platform/tenants/${t}/module`, { module: "tankers", on: true }), "turn on");
   assert.equal((await row()).module_tankers, true);
   assert.equal(ok(await call(ceo, "GET", "/api/me"), "me").modules.tankers, true);
+  // Wholesale is off on this pump, yet its tankers and drivers can be put on file from Tanker tracking
+  assert.equal((await call(ceo, "POST", "/api/wholesale/tankers", { number: "TT-1" })).status, 403, "wholesale fleet is off");
+  const dr = ok(await call(ceo, "POST", "/api/tanker-fleet/drivers", { name: "Aslam", phone: "03001234567" }), "driver");
+  const tk = ok(await call(ceo, "POST", "/api/tanker-fleet/tankers", { number: "tt-200", capacity_l: 25000, driver_id: dr.id }), "tanker");
+  assert.equal(tk.number, "TT-200");
+  assert.equal((await call(ceo, "POST", "/api/tanker-fleet/tankers", { number: "TT-200" })).status, 400, "no duplicate");
+  const list = ok(await call(ceo, "GET", "/api/tanker-trips"), "list");
+  assert.ok(list.tankers.some((x: any) => x.id === tk.id && x.driver_name === "Aslam"), "on the tanker list with its driver");
+  ok(await call(ceo, "POST", `/api/tankers/${tk.id}/tracker-code`, {}), "Traccar code for it");
+  ok(await call(ceo, "PATCH", `/api/tanker-fleet/tankers/${tk.id}`, { active: false }), "remove");
+  assert.ok(!ok(await call(ceo, "GET", "/api/tanker-trips"), "l2").tankers.some((x: any) => x.id === tk.id), "gone from the list");
+  ok(await call(ceo, "POST", "/api/tanker-fleet/tankers", { number: "TT-200" }), "added again → back on");
   const trip = ok(await call(ceo, "POST", "/api/tanker-trips", { tanker_no: "TT-100", to_place: "Pump" }), "trip while on");
   ok(await call("", "GET", `/api/track/${trip.link_token}`), "driver link works while on");
   ok(await call(p, "POST", `/api/platform/tenants/${t}/module`, { module: "tankers", on: false }), "turn off");

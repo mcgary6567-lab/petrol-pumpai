@@ -26,7 +26,7 @@ export const tankerTrackPublic = Router();
 /* "Tanker tracking" is a paid add-on module: with it off, the screens, the driver / client links, the phone app and the
  * GPS device are all refused, and the background jobs skip the pump. (This router is mounted on the whole /api, so the
  * guard is on the tanker paths only.) */
-tankerTrack.use(["/tanker-trips", "/tanker-places", "/tanker-settings", "/tanker-report", "/tanker-history", "/tanker-quick", "/tankers/:id/tracker-code", "/tankers/:id/device-imei"],
+tankerTrack.use(["/tanker-trips", "/tanker-places", "/tanker-settings", "/tanker-report", "/tanker-history", "/tanker-quick", "/tanker-fleet", "/tankers/:id/tracker-code", "/tankers/:id/device-imei"],
   requireModule("tankers"));
 const OFF_MSG = "Tanker tracking is pump par band hai";
 const needOn = (t: number) => { if (!tankersModuleOn(t)) throw new AppError(403, OFF_MSG); };
@@ -108,7 +108,7 @@ tankerTrack.get("/tanker-trips", requirePerm("stock.manage"), h((req) => {
   // recently closed (2 days) for the live screen; everything older is in History
   const done = all("SELECT * FROM tanker_trips WHERE tenant_id=? AND status IN ('arrived','cancelled') AND COALESCE(arrived_at, created_at) >= ? ORDER BY COALESCE(arrived_at, created_at) DESC LIMIT 30",
     t, new Date(Date.now() - 2 * 86_400_000).toISOString()).map(view);
-  const tankers = all(`SELECT tk.id, tk.number, tk.driver_id, tk.tracker_code, tk.tracker_seen, tk.device_imei, tk.ignition, tk.power, tk.battery, tk.last_lat, tk.last_lng, tk.last_at, d.name driver_name, d.phone driver_phone,
+  const tankers = all(`SELECT tk.id, tk.number, tk.capacity_l, tk.driver_id, tk.tracker_code, tk.tracker_seen, tk.device_imei, tk.ignition, tk.power, tk.battery, tk.last_lat, tk.last_lng, tk.last_at, d.name driver_name, d.phone driver_phone,
       (SELECT MAX(COALESCE(arrived_at, created_at)) FROM tanker_trips x WHERE x.tenant_id=tk.tenant_id AND (x.tanker_id=tk.id OR x.tanker_no=UPPER(tk.number))) last_trip,
       (SELECT COUNT(*) FROM tanker_trips x WHERE x.tenant_id=tk.tenant_id AND (x.tanker_id=tk.id OR x.tanker_no=UPPER(tk.number)) AND x.status IN ('planned','running')) on_trip
     FROM tankers tk LEFT JOIN drivers d ON d.id=tk.driver_id WHERE tk.tenant_id=? AND tk.active=1 ORDER BY tk.number`, t)
@@ -191,6 +191,51 @@ tankerTrack.delete("/tanker-places/:id", requirePerm("stock.manage"), h((req) =>
   run("UPDATE tanker_places SET active=0 WHERE id=?", pl.id);
   audit(t, req.user!, "tanker_place.remove", `place:${pl.id}`, { name: pl.name }); bump(t);
   return { ok: true };
+}));
+
+/* ---- tankers & drivers on file, kept here too: a pump with Tanker tracking but without the Wholesale module must
+ * still be able to add its tankers (needed for the Traccar app / GPS device) and drivers. Same tables as Wholesale → Fleet. ---- */
+const fleetTanker = z.object({ number: z.string().trim().min(2).max(30).transform((v) => v.toUpperCase()), capacity_l: z.number().positive().max(100_000).optional().nullable(),
+  driver_id: z.number().int().optional().nullable() });
+tankerTrack.post("/tanker-fleet/tankers", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req); const b = parse(fleetTanker, req.body);
+  if (b.driver_id && !get("SELECT id FROM drivers WHERE id=? AND tenant_id=?", b.driver_id, t)) throw new AppError(400, "Driver nahi mila");
+  const old = get("SELECT * FROM tankers WHERE tenant_id=? AND number=?", t, b.number);
+  if (old?.active) throw new AppError(400, `Tanker ${b.number} pehle se register hai`);
+  let id: number;
+  if (old) { run("UPDATE tankers SET active=1, capacity_l=COALESCE(?, capacity_l), driver_id=COALESCE(?, driver_id) WHERE id=?", b.capacity_l ?? null, b.driver_id ?? null, old.id); id = old.id; }
+  else id = run("INSERT INTO tankers (tenant_id,number,capacity_l,driver_id,created_at) VALUES (?,?,?,?,?)", t, b.number, b.capacity_l ?? null, b.driver_id ?? null, now()).id;
+  audit(t, req.user!, "tanker.add", `tanker:${id}`, { number: b.number }); bump(t);
+  return get("SELECT * FROM tankers WHERE id=?", id);
+}));
+tankerTrack.patch("/tanker-fleet/tankers/:id", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req);
+  const b = parse(z.object({ driver_id: z.number().int().nullable().optional(), capacity_l: z.number().positive().max(100_000).nullable().optional(), active: z.boolean().optional() }), req.body);
+  const tk = get("SELECT * FROM tankers WHERE id=? AND tenant_id=?", Number(req.params.id), t);
+  if (!tk) throw new AppError(404, "Tanker nahi mila");
+  if (b.driver_id && !get("SELECT id FROM drivers WHERE id=? AND tenant_id=?", b.driver_id, t)) throw new AppError(400, "Driver nahi mila");
+  if (b.active === false && get("SELECT id FROM tanker_trips WHERE tenant_id=? AND (tanker_id=? OR tanker_no=?) AND status IN ('planned','running')", t, tk.id, String(tk.number).toUpperCase()))
+    throw new AppError(400, "Is tanker ka trip chal raha hai — pehle band karein");
+  run("UPDATE tankers SET driver_id=?, capacity_l=?, active=? WHERE id=?", b.driver_id !== undefined ? b.driver_id : tk.driver_id, b.capacity_l !== undefined ? b.capacity_l : tk.capacity_l,
+    b.active === undefined ? tk.active : b.active ? 1 : 0, tk.id);
+  audit(t, req.user!, "tanker.update", `tanker:${tk.id}`, b); bump(t);
+  return get("SELECT * FROM tankers WHERE id=?", tk.id);
+}));
+const fleetDriver = z.object({ name: z.string().trim().min(2).max(60), phone: z.string().trim().max(20).optional().nullable() });
+tankerTrack.post("/tanker-fleet/drivers", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req); const b = parse(fleetDriver, req.body);
+  const id = run("INSERT INTO drivers (tenant_id,name,phone,created_at) VALUES (?,?,?,?)", t, b.name, b.phone || null, now()).id;
+  audit(t, req.user!, "driver.add", `driver:${id}`, { name: b.name }); bump(t);
+  return get("SELECT id, name, phone FROM drivers WHERE id=?", id);
+}));
+tankerTrack.patch("/tanker-fleet/drivers/:id", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req); const b = parse(fleetDriver.partial().extend({ active: z.boolean().optional() }), req.body);
+  const d = get("SELECT * FROM drivers WHERE id=? AND tenant_id=?", Number(req.params.id), t);
+  if (!d) throw new AppError(404, "Driver nahi mila");
+  run("UPDATE drivers SET name=?, phone=?, active=? WHERE id=?", b.name ?? d.name, b.phone !== undefined ? (b.phone || null) : d.phone, b.active === undefined ? d.active : b.active ? 1 : 0, d.id);
+  if (b.active === false) run("UPDATE tankers SET driver_id=NULL WHERE tenant_id=? AND driver_id=?", t, d.id);
+  audit(t, req.user!, "driver.update", `driver:${d.id}`, b); bump(t);
+  return get("SELECT id, name, phone, active FROM drivers WHERE id=?", d.id);
 }));
 
 /* ---- settings ---- */
