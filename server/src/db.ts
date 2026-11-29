@@ -532,6 +532,12 @@ export function migrate() {
     addColumn("tanker_trips", c, ty);
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tanker_trips_client ON tanker_trips(client_token)");
   for (const [c, ty] of [["last_lat", "REAL"], ["last_lng", "REAL"], ["last_at", "TEXT"], ["anchor_lat", "REAL"], ["anchor_lng", "REAL"], ["battery", "REAL"]] as const) addColumn("tankers", c, ty);
+  // a fixed (hardware) GPS tracker wired into the tanker: its device id / IMEI, and the last ignition / external-power
+  // state it reported (so an unplugged device, or engine running off-trip, can be flagged — theft / tampering)
+  addColumn("tankers", "device_imei", "TEXT");
+  addColumn("tankers", "ignition", "INTEGER"); // 1 on / 0 off / null unknown
+  addColumn("tankers", "power", "INTEGER"); // external (vehicle) power: 1 connected / 0 cut / null unknown
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tankers_imei ON tankers(device_imei)");
   db.exec(`CREATE TABLE IF NOT EXISTS drivers (
     id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT, cnic TEXT, licence_no TEXT,
     licence_expiry TEXT, address TEXT, notes TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`);

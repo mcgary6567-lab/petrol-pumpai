@@ -21,7 +21,7 @@ const clientLinkOf = (token: string) => `${window.location.origin}/c/${token}`;
 const mins = (m: number | null | undefined) => (m == null ? "—" : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`);
 const dur = (a?: string | null, b?: string | null) => (!a || !b ? "—" : mins((Date.parse(b) - Date.parse(a)) / 60_000));
 const KIND: Record<string, string> = { depot: "🏭 Depot", pump: "⛽ Apna pump", client: "🏢 Client", other: "📍 Doosri" };
-const EV: Record<string, string> = { overspeed: "🏎 Over-speed", night: "🌙 Raat ko", unknown_stop: "⏸ Anjaan stop", low_battery: "🔋 Battery kam", no_trip: "🚫 Bina trip" };
+const EV: Record<string, string> = { overspeed: "🏎 Over-speed", night: "🌙 Raat ko", unknown_stop: "⏸ Anjaan stop", low_battery: "🔋 Battery kam", no_trip: "🚫 Bina trip", power_cut: "🔌 Taar kati" };
 const pkToday = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const daysAgo = (n: number) => new Date(Date.now() + 5 * 3600_000 - n * 86_400_000).toISOString().slice(0, 10);
 
@@ -52,7 +52,10 @@ export default function TankerTrack() {
   useEffect(() => { setCursor(null); }, [sel]);
   useEffect(() => { if (tab !== "places") setPicking(false); }, [tab]);
   const tankers: any[] = data?.tankers ?? [];
-  const hasTraccar = (r: any) => tankers.some((t) => t.tracker_code && (t.id === r.tanker_id || t.number?.toUpperCase() === r.tanker_no));
+  const tankerOf = (r: any) => tankers.find((t) => t.id === r.tanker_id || t.number?.toUpperCase() === r.tanker_no);
+  /** how this tanker is tracked in the background: a wired GPS device, the phone app, or neither (link only) */
+  const kindOf = (r: any): "device" | "app" | null => { const t = tankerOf(r); return t?.device_imei ? "device" : t?.tracker_code ? "app" : null; };
+  const hasTraccar = (r: any) => kindOf(r) != null;
   const after = () => { reload(); quick.reload(); };
   const act = (r: any, a: "arrive" | "cancel") => {
     if (!window.confirm(a === "arrive" ? `${r.tanker_no} pohanch gaya? Trip band ho jayega.` : `${r.tanker_no} ka trip cancel karein?`)) return;
@@ -96,12 +99,12 @@ export default function TankerTrack() {
       {tab === "history" ? <History data={data} onRepeat={again} busy={busy} onOpen={openTrip} />
         : tab === "report" ? <Report />
         : tab === "places" ? <Places data={data} reload={reload} pick={pick} setPick={setPick} picking={picking} setPicking={setPicking} />
-        : tab === "settings" ? <div className="space-y-4"><Settings s={data.settings} onSaved={reload} /><TraccarSetup tankers={tankers} onChange={reload} /></div>
+        : tab === "settings" ? <div className="space-y-4"><Settings s={data.settings} onSaved={reload} /><TraccarSetup tankers={tankers} onChange={reload} /><DeviceSetup tankers={tankers} onChange={reload} /></div>
         : <>
           <QuickTrips rows={quick.data ?? []} busy={busy} onGo={again} />
           {!shown.length ? <Empty>{show !== "all" ? "Is haalat mein koi tanker nahi." : quick.data?.length ? "Koi trip nahi chal raha. Upar ⚡ se ek click mein, ya ＋ Naya trip." : "Koi trip nahi chal raha. ＋ Naya trip se shuru karein."}</Empty> : (
             <div className="grid gap-3 md:grid-cols-2">
-              {shown.map((r: any) => <TripCard key={r.id} r={r} sel={sel === r.id} traccar={hasTraccar(r)} places={data.places} busy={busy}
+              {shown.map((r: any) => <TripCard key={r.id} r={r} sel={sel === r.id} traccar={hasTraccar(r)} kind={kindOf(r)} dev={tankerOf(r)} places={data.places} busy={busy}
                 onSel={() => setSel(sel === r.id ? null : r.id)} onLink={() => setLink(r)} onAct={(a) => act(r, a)} onRepeat={() => again(r.id)} />)}
             </div>)}
           {data.done.length > 0 && <RecentDone rows={data.done} places={data.places} busy={busy} onOpen={openTrip} onRepeat={again} />}
@@ -170,7 +173,7 @@ function QuickTrips({ rows: all, busy, onGo }: { rows: any[]; busy: boolean; onG
   );
 }
 
-function TripCard({ r, sel, traccar, places, busy, onSel, onLink, onAct, onRepeat }: { r: any; sel: boolean; traccar: boolean; places: any[]; busy: boolean; onSel: () => void; onLink: () => void; onAct: (a: "arrive" | "cancel") => void; onRepeat: () => void }) {
+function TripCard({ r, sel, traccar, kind, dev, places, busy, onSel, onLink, onAct, onRepeat }: { r: any; sel: boolean; traccar: boolean; kind?: "device" | "app" | null; dev?: any; places: any[]; busy: boolean; onSel: () => void; onLink: () => void; onAct: (a: "arrive" | "cancel") => void; onRepeat: () => void }) {
   const s = STATE[r.state] ?? STATE.planned;
   const open = r.status === "planned" || r.status === "running";
   const toPump = r.to_place_id && places.find((p) => p.id === r.to_place_id)?.kind === "pump";
@@ -191,11 +194,13 @@ function TripCard({ r, sel, traccar, places, busy, onSel, onLink, onAct, onRepea
         {r.eta_min != null && <Chip cls="bg-sky-50 text-sky-800">⏱ {r.eta_min === 0 ? "Pohanchne wala" : `~${mins(r.eta_min)}`} · {r.left_km} km baqi</Chip>}
         {r.at_place && <Chip cls="bg-violet-50 text-violet-800">{KIND[r.at_place.kind]?.split(" ")[0]} {r.at_place.name} par</Chip>}
         {unknownStop && <Chip cls="bg-rose-100 text-rose-700">⚠️ Anjaan jagah ruka</Chip>}
-        {traccar && <Chip cls="bg-violet-100 text-violet-800">📱 Traccar</Chip>}
+        {kind === "device" ? <Chip cls="bg-indigo-100 text-indigo-800">🛰 GPS device</Chip> : traccar && <Chip cls="bg-violet-100 text-violet-800">📱 Traccar</Chip>}
+        {kind === "device" && dev?.power === 0 && <Chip cls="bg-rose-100 text-rose-700">🔌 Taar kati</Chip>}
+        {kind === "device" && dev?.ignition != null && <Chip cls={dev.ignition ? "bg-emerald-50 text-emerald-800" : undefined}>🔑 Engine {dev.ignition ? "on" : "off"}</Chip>}
         {r.battery != null && <Chip cls={r.battery < 20 ? "bg-rose-100 text-rose-700" : undefined}>🔋 {Math.round(r.battery)}%</Chip>}
         {Object.entries(r.flags ?? {}).map(([k, n]) => <Chip key={k} cls="bg-rose-50 text-rose-700">{EV[k] ?? k} × {n as number}</Chip>)}
       </div>
-      {notStarted ? <p className="mt-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900">{traccar ? "📱 Traccar app ka intezaar — tanker chalte hi tracking khud shuru." : "Driver ne abhi link khol kar \"Trip shuru\" nahi dabaya. Link bhejein ya call karein."}</p>
+      {notStarted ? <p className="mt-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900">{traccar ? `${kind === "device" ? "🛰 GPS device" : "📱 Traccar app"} ka intezaar — tanker chalte hi tracking khud shuru.` : "Driver ne abhi link khol kar \"Trip shuru\" nahi dabaya. Link bhejein ya call karein."}</p>
         : <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs text-slate-600 sm:grid-cols-4">
           <span>📍 <b className="text-slate-800">{ago(r.minutes_since)}</b></span>
           <span>🏎 <b className="text-slate-800">{r.last_speed != null ? `${Math.round(r.last_speed * 3.6)} km/h` : "—"}</b></span>
@@ -576,6 +581,80 @@ function TraccarSetup({ tankers, onChange }: { tankers: any[]; onChange: () => v
                 </> : <button className="btn-primary !py-1 text-xs" disabled={busy} onClick={() => make(t.id)}>Code banayein</button>}
               </div></td></tr>))}
           </tbody></table></div>)}
+    </details>
+  );
+}
+
+/** A fixed GPS tracker wired into the tanker (runs on the vehicle battery — the driver can't switch it off). It sends to
+ *  the same /api/traccar endpoint with its IMEI. Any tracker that speaks the OsmAnd HTTP protocol works directly; any
+ *  other tracker works through a Traccar Server that forwards positions here. */
+function DeviceSetup({ tankers, onChange }: { tankers: any[]; onChange: () => void }) {
+  const { run, busy } = useAction();
+  const toast = useToast();
+  const [ed, setEd] = useState<Record<number, string>>({});
+  const server = `${window.location.origin}/api/traccar`;
+  const copy = (v: string) => navigator.clipboard?.writeText(v).then(() => toast("ok", "Copy ho gaya"), () => toast("err", "Copy nahi hua"));
+  const bind = (id: number, imei: string) => run(() => api(`/tankers/${id}/device-imei`, { body: { imei } }), imei ? "Device jur gaya" : "Device hata diya").then((r) => { if (r) { setEd((x) => ({ ...x, [id]: "" })); onChange(); } });
+  const seen = (s?: string | null) => { if (!s) return <span className="text-slate-400">abhi tak nahi</span>; const m = Math.round((Date.now() - Date.parse(s)) / 60_000);
+    return <span className={m <= 10 ? "font-semibold text-emerald-700" : m <= 60 ? "text-amber-700" : "text-rose-700"}>{m < 1 ? "abhi" : m < 60 ? `${m} min pehle` : m < 1440 ? `${Math.floor(m / 60)} ghante pehle` : `${Math.floor(m / 1440)} din pehle`}</span>; };
+  const fitted = tankers.filter((t) => t.device_imei).length;
+  const State = ({ t }: { t: any }) => <div className="space-y-0.5">
+    <div>📡 {seen(t.tracker_seen)}</div>
+    {t.power != null && <div className={t.power ? "text-emerald-700" : "font-semibold text-rose-700"}>🔌 {t.power ? "Power theek" : "Taar kati!"}</div>}
+    {t.ignition != null && <div>🔑 Engine {t.ignition ? "on" : "off"}</div>}
+    {t.battery != null && <div>🔋 {Math.round(t.battery)}%</div>}
+  </div>;
+  const Code = ({ v }: { v: string }) => <><code className="break-all rounded bg-slate-100 px-1.5 py-0.5 text-xs">{v}</code> <button type="button" className="text-xs text-brand-700 underline" onClick={() => copy(v)}>copy</button></>;
+  return (
+    <details className="card p-4">
+      <summary className="cursor-pointer list-none font-semibold">🛰 Pakka GPS device — gaadi mein fit (driver band nahi kar sakta) <span className="text-xs font-normal text-brand-700">{fitted ? `(${fitted} tanker jure hue)` : "(kholein)"}</span></summary>
+      <div className="mt-3 grid gap-4 lg:grid-cols-2">
+        <div className="space-y-3 text-sm text-slate-700">
+          <p className="rounded-lg bg-indigo-50 p-3 text-indigo-900">Phone ke bajaye gaadi mein chhota GPS device. <b>Gaadi ki battery</b> se chalta hai, chhupi jagah lagta hai — driver na band kar sakta hai na phone ki tarah ghar chhor sakta hai. Taar kaati jaye to foran <b>🔌 alert</b>.</p>
+          <div><div className="mb-1 font-semibold">1 · Device kaun sa?</div>
+            <ul className="list-disc space-y-0.5 pl-5">
+              <li><b>4G</b> GPS tracker (2G band ho raha hai) jis mein <b>SIM</b> lagti ho aur <b>backup battery</b> ho.</li>
+              <li>Device ki setting mein <b>"OsmAnd"</b> ya <b>HTTP server URL</b> ka option ho — woh seedha chalega.</li>
+              <li>Koi aur protocol (GT06, Teltonika waghera) ho to <b>Traccar Server</b> ke zariye chalega (neeche "Advanced").</li>
+              <li>Behtar: <b>ignition</b> taar + <b>SOS button</b> wala model.</li>
+            </ul></div>
+          <div><div className="mb-1 font-semibold">2 · Fitting (mechanic / fitter)</div>
+            <ul className="list-disc space-y-0.5 pl-5">
+              <li>Laal taar → battery (+12/24V), kaali → body (−), peeli → <b>ignition</b> (chabi wali taar).</li>
+              <li>Dashboard ke andar ya chhupi jagah, upar se aasmaan "dekhe" (GPS ke liye plastic ke neeche theek, lohe ke neeche nahi).</li>
+            </ul></div>
+          <div><div className="mb-1 font-semibold">3 · Device mein server set karein</div>
+            <ul className="space-y-1 pl-1">
+              <li>Server / URL: <Code v={server} /></li>
+              <li>Protocol: <b>OsmAnd</b> (HTTP) · Port: <b>443</b> (https)</li>
+              <li>Interval: chalte waqt <b>30–60 sec</b>, khara ho to 5 min</li>
+              <li className="text-xs text-slate-500">Zyada tar devices SMS command se set hote hain — seller se "server URL set karne ka SMS" poochein.</li>
+            </ul></div>
+          <div><div className="mb-1 font-semibold">4 · Yahan jorein</div><p>Device ke dabbe / sticker par <b>IMEI</b> (15 adad) likha hota hai — neeche us tanker ke saamne likh kar <b>Jorein</b>. Signal "abhi" hara ho jaye to tayyar.</p></div>
+          <details className="rounded-lg bg-slate-50 p-3 text-xs"><summary className="cursor-pointer font-semibold">⚙️ Advanced — Traccar Server se (koi bhi device)</summary>
+            <p className="mt-2">Agar device OsmAnd nahi bolta: Traccar Server (muft) lagayein, device wahan add karein, aur <code>traccar.xml</code> mein positions yahan bhejein:</p>
+            <pre className="mt-2 overflow-x-auto rounded bg-white p-2 text-[11px]">{`<entry key='forward.enable'>true</entry>
+<entry key='forward.json'>true</entry>
+<entry key='forward.url'>${server}</entry>`}</pre>
+            <p className="mt-1">Device ka <b>uniqueId</b> (IMEI) wahi rakhein jo yahan jora hai. Ignition, power, SOS bhi saath aate hain.</p></details>
+        </div>
+        <div className="order-first lg:order-none">
+          {!tankers.length ? <p className="text-sm text-slate-500">Tanker register khaali hai — Wholesale → Fleet mein tanker add karein.</p> : (
+            <div className="overflow-x-auto"><table className="w-full text-sm">
+              <thead><tr><th className="th">Tanker</th><th className="th">Device IMEI</th><th className="th hidden sm:table-cell">Haal</th></tr></thead>
+              <tbody>{tankers.map((t: any) => (
+                <tr key={t.id} className="align-top">
+                  <td className="td whitespace-nowrap font-semibold">🚚 {t.number}</td>
+                  <td className="td">{t.device_imei ? <><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-xs font-bold">{t.device_imei}</span>
+                      <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${t.number} se device hatayein? Us ki location aani band ho jayegi.`)) bind(t.id, ""); }}>hatayein</button></div><div className="mt-1 text-xs sm:hidden"><State t={t} /></div></>
+                    : <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); bind(t.id, (ed[t.id] ?? "").trim()); }}>
+                        <input className="input !w-28 !py-1 font-mono text-xs sm:!w-40" inputMode="numeric" placeholder="IMEI (15 adad)" aria-label={`${t.number} IMEI`} value={ed[t.id] ?? ""} onChange={(e) => setEd({ ...ed, [t.id]: e.target.value })} />
+                        <button className="btn-primary !px-2 !py-1 text-xs" disabled={busy || (ed[t.id] ?? "").trim().length < 6}>Jorein</button></form>}</td>
+                  <td className="td hidden text-xs sm:table-cell">{t.device_imei ? <State t={t} /> : <span className="text-slate-400">—</span>}</td>
+                </tr>))}</tbody></table></div>)}
+          <p className="mt-2 text-xs text-slate-500">Ek tanker par phone app aur device dono ho sakte hain; location dono se ek hi trip par jati hai. <span lang="ur" dir="rtl" className="font-urdu">گاڑی میں GPS</span></p>
+        </div>
+      </div>
     </details>
   );
 }

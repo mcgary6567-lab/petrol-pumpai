@@ -101,7 +101,7 @@ tankerTrack.get("/tanker-trips", requirePerm("stock.manage"), h((req) => {
   // recently closed (2 days) for the live screen; everything older is in History
   const done = all("SELECT * FROM tanker_trips WHERE tenant_id=? AND status IN ('arrived','cancelled') AND COALESCE(arrived_at, created_at) >= ? ORDER BY COALESCE(arrived_at, created_at) DESC LIMIT 30",
     t, new Date(Date.now() - 2 * 86_400_000).toISOString()).map(view);
-  const tankers = all(`SELECT tk.id, tk.number, tk.driver_id, tk.tracker_code, tk.tracker_seen, tk.battery, tk.last_lat, tk.last_lng, tk.last_at, d.name driver_name, d.phone driver_phone,
+  const tankers = all(`SELECT tk.id, tk.number, tk.driver_id, tk.tracker_code, tk.tracker_seen, tk.device_imei, tk.ignition, tk.power, tk.battery, tk.last_lat, tk.last_lng, tk.last_at, d.name driver_name, d.phone driver_phone,
       (SELECT MAX(COALESCE(arrived_at, created_at)) FROM tanker_trips x WHERE x.tenant_id=tk.tenant_id AND (x.tanker_id=tk.id OR x.tanker_no=UPPER(tk.number))) last_trip,
       (SELECT COUNT(*) FROM tanker_trips x WHERE x.tenant_id=tk.tenant_id AND (x.tanker_id=tk.id OR x.tanker_no=UPPER(tk.number)) AND x.status IN ('planned','running')) on_trip
     FROM tankers tk LEFT JOIN drivers d ON d.id=tk.driver_id WHERE tk.tenant_id=? AND tk.active=1 ORDER BY tk.number`, t)
@@ -127,6 +127,20 @@ tankerTrack.post("/tankers/:id/tracker-code", requirePerm("stock.manage"), h((re
     audit(t, req.user!, "tanker.tracker_code", `tanker:${tk.id}`, { number: tk.number });
   }
   return get("SELECT id, number, tracker_code, tracker_seen FROM tankers WHERE id=?", tk.id);
+}));
+
+/** Bind (or clear) a fixed hardware GPS tracker's device id / IMEI to a tanker. A wired tracker runs on the vehicle's
+ *  battery and the driver can't turn it off; it sends to the same /api/traccar endpoint using this id. */
+tankerTrack.post("/tankers/:id/device-imei", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req);
+  const tk = get("SELECT * FROM tankers WHERE id=? AND tenant_id=?", Number(req.params.id), t);
+  if (!tk) throw new AppError(404, "Tanker nahi mila");
+  const imei = String(req.body?.imei ?? "").trim().replace(/\s+/g, "");
+  if (imei && !/^[0-9A-Za-z]{6,24}$/.test(imei)) throw new AppError(400, "Device id / IMEI sahi nahi (6–24 adad / harf)");
+  if (imei) { const other = get("SELECT number FROM tankers WHERE device_imei=? AND id<>?", imei, tk.id); if (other) throw new AppError(400, `Yeh device id pehle se ${other.number} par laga hai`); }
+  run("UPDATE tankers SET device_imei=?, ignition=NULL, power=NULL WHERE id=?", imei || null, tk.id);
+  audit(t, req.user!, imei ? "tanker.device_imei" : "tanker.device_imei_clear", `tanker:${tk.id}`, { number: tk.number });
+  return get("SELECT id, number, device_imei, tracker_seen FROM tankers WHERE id=?", tk.id);
 }));
 
 /** The running trips — answered at once, or (with ?v= the version the screen has) as soon as something changes, up to 25 s. */
@@ -563,18 +577,32 @@ export function tankerCleanup(t: number) {
   return run(`DELETE FROM tanker_pings WHERE trip_id IN (SELECT id FROM tanker_trips WHERE tenant_id=? AND status IN ('arrived','cancelled') AND COALESCE(arrived_at, created_at) < ?)`, t, cut).changes ?? 0;
 }
 
-/* ---------------- Traccar Client (background location app) ----------------
- * The driver's phone runs Traccar Client with Server URL = <pump>/api/traccar and Device identifier = the tanker's
- * tracker code. It keeps sending in the background (screen off / app closed) in either of its two formats:
- *  - OsmAnd: ?id=CODE&lat=..&lon=..&timestamp=..&speed=(knots)&accuracy=..&batt=(%) (GET or POST)
- *  - JSON:   { device_id, location: { timestamp, coords: { latitude, longitude, speed (m/s), accuracy }, battery: { level 0–1 } } }
- * A point goes to that tanker's open trip (a planned trip starts by itself); with no trip open it marks the phone as
- * connected, and a tanker that moves a kilometre with no trip raises an alert. */
+/* ---------------- Traccar (background location) ----------------
+ * Two kinds of sender hit <pump>/api/traccar, both identified by an id: the phone app (Device identifier = the tanker's
+ * tracker code) and a fixed hardware GPS tracker wired into the tanker (Device identifier = its IMEI). Formats handled:
+ *  - OsmAnd:   ?id=ID&lat=..&lon=..&timestamp=..&speed=(knots)&accuracy=..&batt=(%)&ignition=..&charge=..&alarm=.. (GET/POST)
+ *  - App JSON: { device_id, location: { timestamp, coords: { latitude, longitude, speed (m/s), accuracy }, battery: { level 0–1 } } }
+ *  - Traccar Server "forward": { position: { latitude, longitude, speed (knots), fixTime, attributes:{ ignition, charge,
+ *                 battery, motion, alarm } }, device: { uniqueId } } — so ANY hardware tracker a Traccar Server speaks to
+ *                 can forward here.
+ * A point goes to that tanker's open trip (a planned trip starts by itself); with no trip open it marks the device as
+ * connected, and a tanker that moves a kilometre with no trip raises an alert. Hardware extras — power cut (taar kaati),
+ * ignition, SOS — are flagged separately. */
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
-function traccarPoints(q: any, b: any): { code: string; battery: number | null; points: { lat: number; lng: number; acc: number | null; speed: number | null; at: string }[] } {
-  const code = String(q.id ?? q.deviceid ?? b?.device_id ?? b?.id ?? "").trim().toUpperCase();
+const bool = (v: unknown): number | null => { if (v == null || v === "") return null; const x = String(v).toLowerCase(); if (["1", "true", "on", "yes"].includes(x)) return 1; if (["0", "false", "off", "no"].includes(x)) return 0; const n = Number(v); return Number.isFinite(n) ? (n > 0 ? 1 : 0) : null; };
+function traccarPoints(q: any, b: any): { code: string; raw: string; battery: number | null; ignition: number | null; power: number | null; motion: number | null; alarm: string | null; points: { lat: number; lng: number; acc: number | null; speed: number | null; at: string }[] } {
+  const raw = String(q.id ?? q.deviceid ?? b?.device_id ?? b?.id ?? b?.device?.uniqueId ?? b?.device?.id ?? "").trim();
   const out: any[] = [];
-  let battery: number | null = null;
+  let battery: number | null = null, ignition: number | null = null, power: number | null = null, motion: number | null = null, alarm: string | null = null;
+  const takeAttrs = (a: any) => {
+    if (!a) return;
+    const ig = bool(a.ignition); if (ig != null) ignition = ig;
+    const ch = a.charge != null ? bool(a.charge) : a.power != null ? bool(a.power) : a.externalPower != null ? bool(a.externalPower) : null; if (ch != null) power = ch;
+    const mo = bool(a.motion); if (mo != null) motion = mo;
+    const bl = num(a.battery ?? a.batteryLevel); if (bl != null && bl >= 0) battery = bl <= 1 ? Math.round(bl * 100) : bl;
+    if (a.alarm) alarm = String(a.alarm).slice(0, 40);
+  };
+  // phone app JSON
   const locs = Array.isArray(b?.location) ? b.location : b?.location ? [b.location] : Array.isArray(b?.locations) ? b.locations : [];
   for (const l of locs) {
     const c = l?.coords ?? {};
@@ -585,6 +613,17 @@ function traccarPoints(q: any, b: any): { code: string; battery: number | null; 
     const sp = num(c.speed);
     out.push({ lat, lng, acc: num(c.accuracy), speed: sp != null && sp >= 0 ? sp : null, at: String(l.timestamp ?? "") });
   }
+  // Traccar Server forward: position (speed in knots) + attributes; an event-only forward still carries the alarm
+  const positions = Array.isArray(b?.positions) ? b.positions : b?.position ? [b.position] : [];
+  for (const pos of positions) {
+    takeAttrs(pos?.attributes);
+    const lat = num(pos?.latitude), lng = num(pos?.longitude);
+    if (lat == null || lng == null) continue;
+    const kn = num(pos?.speed);
+    out.push({ lat, lng, acc: num(pos?.accuracy ?? pos?.attributes?.accuracy), speed: kn != null && kn >= 0 ? kn * 0.514444 : null, at: String(pos?.fixTime ?? pos?.deviceTime ?? pos?.serverTime ?? "") });
+  }
+  takeAttrs(b?.event?.attributes);
+  // OsmAnd single point (query or form body)
   const qlat = num(q.lat ?? b?.lat), qlng = num(q.lon ?? q.lng ?? b?.lon);
   if (qlat != null && qlng != null) {
     const ts = q.timestamp ?? b?.timestamp;
@@ -593,15 +632,35 @@ function traccarPoints(q: any, b: any): { code: string; battery: number | null; 
     const kn = num(q.speed ?? b?.speed);
     out.push({ lat: qlat, lng: qlng, acc: num(q.accuracy ?? q.hdop ?? b?.accuracy), speed: kn != null && kn >= 0 ? kn * 0.514444 : null, at });
   }
+  takeAttrs({ ignition: q.ignition ?? b?.ignition, charge: q.charge ?? b?.charge, power: q.power ?? b?.power, motion: q.motion ?? b?.motion, alarm: q.alarm ?? q.event ?? b?.alarm });
   const bt = num(q.batt ?? b?.batt);
   if (bt != null && bt >= 0) battery = bt <= 1 ? Math.round(bt * 100) : bt;
-  return { code, battery, points: out.filter((p) => Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180 && !(p.lat === 0 && p.lng === 0)) };
+  return { code: raw.toUpperCase(), raw, battery, ignition, power, motion, alarm, points: out.filter((p) => Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180 && !(p.lat === 0 && p.lng === 0)) };
+}
+/** Hardware-tracker extras (ignition, external power, SOS): store the latest state and raise an alert when the vehicle
+ *  power is cut (device taar kaat di — theft / tampering) or an SOS / tow alarm comes. Phone apps never send these. */
+function deviceFlags(tk: any, f: { ignition: number | null; power: number | null; alarm: string | null }) {
+  const t = tk.tenant_id as number, no = String(tk.number).toUpperCase();
+  const em = { tenant_id: t, id: null, tanker_id: tk.id, tanker_no: no, driver_name: null };
+  const al = (f.alarm ?? "").toLowerCase();
+  const powerCut = (f.power === 0 && tk.power === 1) || ["powercut", "poweroff", "power_off", "extpowercut"].includes(al);
+  if (powerCut) {
+    event(em, "power_cut", now(), null, tk.last_lat != null ? { lat: tk.last_lat, lng: tk.last_lng } : null, null);
+    alertAll(t, { type: "tanker_power_cut", title: `🔌 ${no}: GPS device ki bijli / taar kat gayi`, body: "Device ko gaadi ki power se alag kar diya gaya — chher-chaar ho sakti hai. Driver / gaadi check karein.",
+      dedupe_key: `tanker-power-${tk.id}-${pkDay(Date.now())}-${pkHour(Date.now())}` }, { tanker_id: tk.id });
+  }
+  if (["sos", "panic"].includes(al))
+    alertAll(t, { type: "tanker_sos", title: `🆘 ${no}: SOS / panic button dabaya gaya`, body: `Driver ne madad ka button dabaya.${tk.last_lat != null ? ` Location: ${mapLink({ lat: tk.last_lat, lng: tk.last_lng })}` : ""}`,
+      dedupe_key: `tanker-sos-${tk.id}-${Date.now()}` }, { tanker_id: tk.id });
+  if (f.ignition != null || f.power != null)
+    run("UPDATE tankers SET ignition=COALESCE(?, ignition), power=COALESCE(?, power) WHERE id=?", f.ignition, f.power, tk.id);
 }
 const traccar = h((req) => {
-  const { code, points, battery } = traccarPoints(req.query, req.body);
-  if (code.length < 6) throw new AppError(400, "device id missing");
-  const tk = get("SELECT * FROM tankers WHERE tracker_code=?", code);
+  const { code, raw, points, battery, ignition, power, alarm } = traccarPoints(req.query, req.body);
+  if (code.length < 6 && raw.length < 6) throw new AppError(400, "device id missing");
+  const tk = get("SELECT * FROM tankers WHERE tenant_id IS NOT NULL AND (tracker_code=? OR (device_imei IS NOT NULL AND device_imei=?))", code, raw);
   if (!tk) throw new AppError(404, "unknown device");
+  deviceFlags(tk, { ignition, power, alarm });
   run("UPDATE tankers SET tracker_seen=?, battery=COALESCE(?, battery) WHERE id=?", now(), battery, tk.id);
   const trip = get("SELECT * FROM tanker_trips WHERE tenant_id=? AND (tanker_id=? OR (tanker_id IS NULL AND tanker_no=?)) AND status IN ('planned','running') ORDER BY id DESC LIMIT 1",
     tk.tenant_id, tk.id, String(tk.number).toUpperCase());

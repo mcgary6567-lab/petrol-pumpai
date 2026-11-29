@@ -314,3 +314,58 @@ test("One-click trips: usual routes, Dobara (repeat), and the automatic trip whe
   await g(29.50); assert.equal((await g(29.52)).auto, undefined);
   ok(await call("manager", "PUT", "/api/tanker-settings", { autoTrip: 0 }), "off");
 });
+
+test("Hardware GPS tracker: bind IMEI, OsmAnd + Traccar Server forward, ignition / power, power-cut + SOS alerts", async () => {
+  const db = await import("../src/db.js");
+  const at = new Date().toISOString();
+  const tk = { id: (db.run("INSERT INTO tankers (tenant_id,number,created_at) VALUES (1,'HW-9001',?)", at) as any).id, no: "HW-9001" };
+  const IMEI = "359633100000077";
+  // bind: manager only, validated, one device per tanker
+  assert.equal((await call("salesman", "POST", `/api/tankers/${tk.id}/device-imei`, { imei: IMEI })).status, 403);
+  assert.equal((await call("manager", "POST", `/api/tankers/${tk.id}/device-imei`, { imei: "12" })).status, 400, "too short");
+  assert.equal(ok(await call("manager", "POST", `/api/tankers/${tk.id}/device-imei`, { imei: ` ${IMEI} ` }), "bind").device_imei, IMEI, "spaces trimmed");
+  const other = (db.run("INSERT INTO tankers (tenant_id,number,created_at) VALUES (1,'HW-9002',?)", at) as any).id;
+  assert.equal((await call("manager", "POST", `/api/tankers/${other}/device-imei`, { imei: IMEI })).status, 400, "already on another tanker");
+
+  const g = (q: string) => fetch(`${base}/api/traccar?${q}`).then(async (r) => ({ status: r.status, data: await r.json().catch(() => null) }));
+  // OsmAnd from the device, by its IMEI: ignition on, vehicle power connected
+  assert.equal((await g(`id=${IMEI}&lat=30.70&lon=73.70&ignition=true&charge=true`)).status, 200);
+  let row = db.get("SELECT ignition, power, tracker_seen FROM tankers WHERE id=?", tk.id)!;
+  assert.deepEqual([row.ignition, row.power], [1, 1]); assert.ok(row.tracker_seen, "device seen");
+  // the shown list carries the device state
+  const shown = ok(await call("manager", "GET", "/api/tanker-trips"), "list").tankers.find((x: any) => x.id === tk.id);
+  assert.deepEqual([shown.device_imei, shown.ignition, shown.power], [IMEI, 1, 1]);
+
+  // power cut (taar kaati): connected → cut raises an alert
+  assert.equal(db.get("SELECT COUNT(*) n FROM alerts WHERE type='tanker_power_cut'")!.n, 0);
+  await g(`id=${IMEI}&lat=30.70&lon=73.70&charge=false`);
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_power_cut'"), "power-cut alert");
+  assert.ok(db.get("SELECT id FROM tanker_events WHERE kind='power_cut' AND tanker_id=?", tk.id), "power-cut event");
+  assert.equal(db.get("SELECT power FROM tankers WHERE id=?", tk.id)!.power, 0);
+  // a phone (no power field) never trips it
+  db.run("UPDATE tankers SET power=1 WHERE id=?", tk.id);
+  await g(`id=${IMEI}&lat=30.70&lon=73.70`);
+  assert.equal(db.get("SELECT power FROM tankers WHERE id=?", tk.id)!.power, 1, "no field → unchanged");
+
+  // SOS alarm
+  await g(`id=${IMEI}&lat=30.70&lon=73.70&alarm=sos`);
+  assert.ok(db.get("SELECT id FROM alerts WHERE type='tanker_sos'"), "SOS alert");
+
+  // a trip: Traccar Server "forward" JSON (position in knots, device.uniqueId) lands on it
+  const trip = ok(await call("manager", "POST", "/api/tanker-trips", { tanker_id: tk.id, to_place: "Pump" }), "trip");
+  db.run("UPDATE tanker_trips SET created_at=? WHERE id=?", new Date(Date.now() - 3600_000).toISOString(), trip.id);
+  const fwd = (lat: number, minAgo: number, knots: number, attrs: any = {}) => fetch(`${base}/api/traccar`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ device: { uniqueId: IMEI, name: tk.no }, position: { latitude: lat, longitude: 73.70, speed: knots, fixTime: new Date(Date.now() - minAgo * 60_000).toISOString(), attributes: { ignition: true, charge: true, ...attrs } } }) });
+  assert.equal((await fwd(30.70, 10, 20)).status, 200);
+  assert.equal((await fwd(30.75, 5, 22)).status, 200);
+  const v = ok(await call("manager", "GET", "/api/tanker-trips"), "l").active.find((x: any) => x.id === trip.id);
+  assert.equal(v.status, "running", "a forwarded point starts the trip");
+  const pts = ok(await call("manager", "GET", `/api/tanker-trips/${trip.id}`), "route").points;
+  assert.equal(pts.length, 2);
+  assert.ok(Math.abs(pts[0].speed - 20 * 0.514444) < 0.01, "forward speed is knots");
+  ok(await call("manager", "POST", `/api/tanker-trips/${trip.id}/arrive`, {}), "close");
+
+  // clear the IMEI → the device is no longer known
+  assert.equal(ok(await call("manager", "POST", `/api/tankers/${tk.id}/device-imei`, { imei: "" }), "clear").device_imei, null);
+  assert.equal((await g(`id=${IMEI}&lat=30.70&lon=73.70`)).status, 404);
+});
