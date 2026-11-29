@@ -1,4 +1,5 @@
 /** Fully automated background jobs. Each returns a short human-readable result for the Automations page. */
+import { tankerWatch } from "../routes/tankerTrack.js";
 import { all, get, getSetting, pkDate, pkDayStart, run, type Row } from "../db.js";
 import { scoreCustomers, detectAnomalies, tankOutlook, kpis, insights, sensitivity } from "../ai/analytics.js";
 import { createAlert, paymentLink, pkr, round2 } from "../services.js";
@@ -201,6 +202,13 @@ export const JOBS: Job[] = [
       }
       return `${open.length} open shifts, ${reminded} reminders sent`;
     },
+  },
+  {
+    key: "tanker_watch",
+    name: "Tanker tracking alerts",
+    description: "Every 10 minutes: tells the managers when a tanker on a trip has stood in one place for an hour, or its driver's phone stopped sending the location for 30 minutes.",
+    cron: "*/10 * * * *",
+    run: async (t) => `${await tankerWatch(t)} tanker alerts`,
   },
   {
     key: "daily_brief",

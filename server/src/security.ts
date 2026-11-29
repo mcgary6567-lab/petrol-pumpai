@@ -7,7 +7,7 @@ import { isProduction } from "./config.js";
 
 const CSP = [
   "default-src 'self'",
-  "img-src 'self' data: blob: https://www.google.com https://*.gstatic.com",
+  "img-src 'self' data: blob: https://www.google.com https://*.gstatic.com https://tile.openstreetmap.org",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "script-src 'self' 'unsafe-inline'",

@@ -61,6 +61,8 @@ const Property = lazy(() => retryImport(() => import("./pages/Property")));
 const Reports = lazy(() => retryImport(() => import("./pages/Reports")));
 const Suppliers = lazy(() => retryImport(() => import("./pages/Suppliers")));
 const Carriage = lazy(() => retryImport(() => import("./pages/Carriage")));
+const TankerTrack = lazy(() => retryImport(() => import("./pages/TankerTrack")));
+const TankerDriver = lazy(() => retryImport(() => import("./pages/TankerDriver")));
 const Staff = lazy(() => retryImport(() => import("./pages/Staff")));
 const MyAccount = lazy(() => retryImport(() => import("./pages/MyAccount")));
 const Cards = lazy(() => retryImport(() => import("./pages/Cards")));
@@ -247,6 +249,7 @@ export default function App() {
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/a/:token" element={<AttendPublic />} />
+            <Route path="/t/:token" element={<TankerDriver />} />
             <Route path="/p/:slug" element={<PumpLink />} />
             <Route path="/setup" element={<Setup />} />
             <Route path="/signup" element={<Setup signup />} />
@@ -276,6 +279,7 @@ export default function App() {
               <Route path="wholesale" element={<Need perm="wholesale.view"><Wholesale /></Need>} />
               <Route path="wholesale/:id" element={<Need perm="wholesale.view"><Wholesale /></Need>} />
               <Route path="carriage" element={<Need perm="carriage.view"><Carriage /></Need>} />
+              <Route path="tankers" element={<Need perm="stock.manage"><TankerTrack /></Need>} />
               <Route path="carriage/:id" element={<Need perm="carriage.view"><Carriage /></Need>} />
               <Route path="expenses" element={<Need perm="expenses.view"><Expenses /></Need>} />
               <Route path="property" element={<Need perm="expenses.view"><Property /></Need>} />

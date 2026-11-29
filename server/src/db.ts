@@ -497,6 +497,16 @@ export function migrate() {
     id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, number TEXT NOT NULL, capacity_l REAL, chambers INTEGER,
     ownership TEXT NOT NULL DEFAULT 'own', owner_name TEXT, owner_phone TEXT, driver_id INTEGER, notes TEXT,
     active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, UNIQUE (tenant_id, number))`);
+  // tanker tracking: a trip (tanker, driver, from → to) and the locations the driver's phone sends
+  db.exec(`CREATE TABLE IF NOT EXISTS tanker_trips (
+    id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, tanker_id INTEGER, tanker_no TEXT NOT NULL, driver_id INTEGER, driver_name TEXT, driver_phone TEXT,
+    from_place TEXT, to_place TEXT, product TEXT, litres REAL, note TEXT, token TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'planned',
+    created_by TEXT, created_at TEXT NOT NULL, started_at TEXT, arrived_at TEXT,
+    last_lat REAL, last_lng REAL, last_acc REAL, last_speed REAL, last_at TEXT, moved_lat REAL, moved_lng REAL, moved_at TEXT, km REAL NOT NULL DEFAULT 0)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS tanker_pings (
+    id INTEGER PRIMARY KEY, trip_id INTEGER NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, acc REAL, speed REAL, at TEXT NOT NULL, recv_at TEXT NOT NULL)`);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_pings_trip ON tanker_pings(trip_id, at)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_trips_tenant ON tanker_trips(tenant_id, status)");
   db.exec(`CREATE TABLE IF NOT EXISTS drivers (
     id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT, cnic TEXT, licence_no TEXT,
     licence_expiry TEXT, address TEXT, notes TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`);
