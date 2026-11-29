@@ -54,9 +54,24 @@ tankerTrack.get("/tanker-trips", requirePerm("stock.manage"), h((req) => {
   const done = all("SELECT * FROM tanker_trips WHERE tenant_id=? AND status IN ('arrived','cancelled') ORDER BY id DESC LIMIT 60", t).map(view);
   return {
     active, done,
-    tankers: all("SELECT tk.id, tk.number, tk.driver_id, d.name driver_name, d.phone driver_phone FROM tankers tk LEFT JOIN drivers d ON d.id=tk.driver_id WHERE tk.tenant_id=? AND tk.active=1 ORDER BY tk.number", t),
+    tankers: all("SELECT tk.id, tk.number, tk.driver_id, tk.tracker_code, tk.tracker_seen, d.name driver_name, d.phone driver_phone FROM tankers tk LEFT JOIN drivers d ON d.id=tk.driver_id WHERE tk.tenant_id=? AND tk.active=1 ORDER BY tk.number", t),
     drivers: all("SELECT id, name, phone FROM drivers WHERE tenant_id=? AND active=1 ORDER BY name", t),
   };
+}));
+
+/** A tanker's Traccar device code (made once; "new" makes a fresh one and the old phone stops counting). */
+tankerTrack.post("/tankers/:id/tracker-code", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req);
+  const tk = get("SELECT * FROM tankers WHERE id=? AND tenant_id=?", Number(req.params.id), t);
+  if (!tk) throw new AppError(404, "Tanker nahi mila");
+  if (!tk.tracker_code || req.body?.renew) {
+    let code = "";
+    for (let i = 0; i < 5 && (!code || get("SELECT id FROM tankers WHERE tracker_code=?", code)); i++)
+      code = Array.from(crypto.randomBytes(8), (x) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[x % 31]).join("");
+    run("UPDATE tankers SET tracker_code=?, tracker_seen=NULL WHERE id=?", code, tk.id);
+    audit(t, req.user!, "tanker.tracker_code", `tanker:${tk.id}`, { number: tk.number });
+  }
+  return get("SELECT id, number, tracker_code, tracker_seen FROM tankers WHERE id=?", tk.id);
 }));
 
 tankerTrack.get("/tanker-trips/:id", requirePerm("stock.manage"), h((req) => {
@@ -178,3 +193,47 @@ export async function tankerWatch(t: number) {
   }
   return n;
 }
+
+/* ---------------- Traccar Client (background location app) ----------------
+ * The driver's phone runs Traccar Client with Server URL = <pump>/api/traccar and Device identifier = the tanker's
+ * tracker code. It keeps sending in the background (screen off / app closed) in either of its two formats:
+ *  - OsmAnd: ?id=CODE&lat=..&lon=..&timestamp=..&speed=(knots)&accuracy=.. (GET or POST)
+ *  - JSON:   { device_id, location: { timestamp, coords: { latitude, longitude, speed (m/s), accuracy } } }
+ * A point goes to that tanker's open trip (a planned trip starts by itself); with no trip open it only marks the phone
+ * as connected. Always answers 200 so the app does not pile up retries for a tanker that has no trip. */
+const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+function traccarPoints(q: any, b: any): { code: string; points: { lat: number; lng: number; acc: number | null; speed: number | null; at: string }[] } {
+  const code = String(q.id ?? q.deviceid ?? b?.device_id ?? b?.id ?? "").trim().toUpperCase();
+  const out: any[] = [];
+  const locs = Array.isArray(b?.location) ? b.location : b?.location ? [b.location] : Array.isArray(b?.locations) ? b.locations : [];
+  for (const l of locs) {
+    const c = l?.coords ?? {};
+    const lat = num(c.latitude), lng = num(c.longitude);
+    if (lat == null || lng == null) continue;
+    const sp = num(c.speed);
+    out.push({ lat, lng, acc: num(c.accuracy), speed: sp != null && sp >= 0 ? sp : null, at: String(l.timestamp ?? "") });
+  }
+  const qlat = num(q.lat ?? b?.lat), qlng = num(q.lon ?? q.lng ?? b?.lon);
+  if (qlat != null && qlng != null) {
+    const ts = q.timestamp ?? b?.timestamp;
+    const tn = num(ts);
+    const at = tn != null ? new Date(tn > 1e12 ? tn : tn * 1000).toISOString() : String(ts ?? "");
+    const kn = num(q.speed ?? b?.speed);
+    out.push({ lat: qlat, lng: qlng, acc: num(q.accuracy ?? q.hdop ?? b?.accuracy), speed: kn != null && kn >= 0 ? kn * 0.514444 : null, at });
+  }
+  return { code, points: out.filter((p) => Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180 && !(p.lat === 0 && p.lng === 0)) };
+}
+const traccar = h((req) => {
+  const { code, points } = traccarPoints(req.query, req.body);
+  if (code.length < 6) throw new AppError(400, "device id missing");
+  const tk = get("SELECT * FROM tankers WHERE tracker_code=?", code);
+  if (!tk) throw new AppError(404, "unknown device");
+  run("UPDATE tankers SET tracker_seen=? WHERE id=?", now(), tk.id);
+  const trip = get("SELECT * FROM tanker_trips WHERE tenant_id=? AND (tanker_id=? OR (tanker_id IS NULL AND tanker_no=?)) AND status IN ('planned','running') ORDER BY id DESC LIMIT 1",
+    tk.tenant_id, tk.id, String(tk.number).toUpperCase());
+  if (!trip || !points.length) return { ok: true, trip: trip?.id ?? null, kept: 0 };
+  if (trip.status === "planned") run("UPDATE tanker_trips SET status='running', started_at=? WHERE id=?", now(), trip.id);
+  return { ok: true, trip: trip.id, kept: addPoints(get("SELECT * FROM tanker_trips WHERE id=?", trip.id), points.slice(0, 300)) };
+});
+tankerTrackPublic.get("/traccar", traccar);
+tankerTrackPublic.post("/traccar", traccar);

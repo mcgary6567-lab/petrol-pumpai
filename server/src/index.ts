@@ -151,6 +151,7 @@ app.get("/api/health", (_req, res) => {
 app.use("/api/attend", rateLimit("attend", 40, 10 * 60_000)); // QR self check-in: stop code guessing
 app.use("/api", attendPublic); // non-login workers' QR + 4-digit self check-in (no login)
 app.use("/api/track", rateLimit("track", 400, 10 * 60_000)); // tanker driver's location link
+app.use("/api/traccar", express.urlencoded({ extended: false }), rateLimit("traccar", 1200, 10 * 60_000)); // Traccar Client app (background location)
 app.use("/api", tankerTrackPublic); // tanker driver's link: start / location / arrived (no login, secret link)
 app.use("/api", cloudPublic); // Google Drive OAuth callback (browser redirect, no auth header — guarded by state nonce)
 app.use("/api", setupPublic); // setup wizard + branding (no login)

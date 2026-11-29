@@ -51,7 +51,7 @@ export default function TankerTrack() {
               <div className="flex items-start justify-between gap-2">
                 <button className="min-w-0 text-left" onClick={() => setSel(sel === r.id ? null : r.id)}>
                   <div className="text-lg font-bold">🚚 {r.tanker_no}</div>
-                  <div className="text-sm text-slate-600">{r.driver_name ?? "—"}{r.driver_phone ? ` · ${r.driver_phone}` : ""}</div>
+                  <div className="text-sm text-slate-600">{r.driver_name ?? "—"}{r.driver_phone ? ` · ${r.driver_phone}` : ""}{data.tankers.some((t: any) => t.tracker_code && (t.id === r.tanker_id || t.number === r.tanker_no)) ? <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800">📱 Traccar</span> : null}</div>
                 </button>
                 <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${s.cls}`}>{s.label}{r.stopped_min ? ` · ${r.stopped_min} min` : ""}</span>
               </div>
@@ -73,7 +73,8 @@ export default function TankerTrack() {
               </div>
             </div>); })}
         </div>)}
-      <p className="text-xs text-slate-500">Driver ka phone har minute location bhejta hai jab tak us ke phone par trip ka page khula ho. 1 ghanta ek jagah ruka rahe ya 30 min location na aaye to Alerts aur bell par khabar aati hai.</p>
+      <p className="text-xs text-slate-500">Link wala tareeqa: location tab tak jati hai jab tak driver ke phone par page khula ho. Background mein (phone lock / app band) chalane ke liye neeche <b>📱 Traccar app</b> lagayein. 1 ghanta ek jagah ruka rahe ya 30 min location na aaye to Alerts aur bell par khabar aati hai.</p>
+      <TraccarSetup tankers={data.tankers} onChange={reload} />
       {adding && <NewTrip data={data} onClose={() => setAdding(false)} onDone={(r) => { setAdding(false); reload(); setLink(r); }} />}
       {link && <LinkBox trip={link} onClose={() => setLink(null)} />}
     </div>
@@ -173,5 +174,44 @@ function LinkBox({ trip, onClose }: { trip: any; onClose: () => void }) {
       </div>
       <p className="mt-3 text-xs text-slate-500">Link sirf isi trip ka hai. Trip band hone ke baad yeh kaam nahi karta.</p>
     </Modal>
+  );
+}
+
+/** Background tracking with the free Traccar Client app: each tanker gets a device code, set once on the driver's phone. */
+function TraccarSetup({ tankers, onChange }: { tankers: any[]; onChange: () => void }) {
+  const { run, busy } = useAction();
+  const toast = useToast();
+  const server = `${window.location.origin}/api/traccar`;
+  const copy = (v: string) => navigator.clipboard?.writeText(v).then(() => toast("ok", "Copy ho gaya"), () => toast("err", "Copy nahi hua"));
+  const make = (id: number, renew = false) => run(() => api(`/tankers/${id}/tracker-code`, { body: renew ? { renew: true } : {} }), renew ? "Naya code — app mein bhi badlein" : "Code ban gaya").then(onChange);
+  const seen = (s?: string | null) => { if (!s) return <span className="text-slate-400">abhi tak nahi</span>; const m = Math.round((Date.now() - Date.parse(s)) / 60_000);
+    return <span className={m <= 30 ? "font-semibold text-emerald-700" : "text-slate-600"}>{m < 1 ? "abhi" : m < 60 ? `${m} min pehle` : m < 1440 ? `${Math.floor(m / 60)} ghante pehle` : `${Math.floor(m / 1440)} din pehle`}</span>; };
+  const msg = (t: any) => `Tanker ${t.number} — Traccar Client app:\n1) Play Store se "Traccar Client" install karein\n2) Server URL: ${server}\n3) Device identifier: ${t.tracker_code}\n4) Frequency: 60 · Location accuracy: High\n5) Service status ON karein, location "Allow all the time" aur battery saver se bahar rakhein.`;
+  return (
+    <details className="card p-4">
+      <summary className="cursor-pointer list-none font-semibold">📱 Traccar app — background tracking (phone lock / app band ho tab bhi) <span className="text-xs font-normal text-brand-700">(kholein)</span></summary>
+      <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-slate-700">
+        <li>Driver ke phone par <b>Traccar Client</b> app install karein (Play Store / App Store — muft).</li>
+        <li>App mein <b>Server URL</b>: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{server}</code> <button type="button" className="text-xs text-brand-700 underline" onClick={() => copy(server)}>copy</button></li>
+        <li><b>Device identifier</b>: neeche us tanker ka code. <b>Frequency</b> 60, <b>Location accuracy</b> High.</li>
+        <li><b>Service status</b> ON. Phone mein location <b>"Allow all the time"</b> aur app ko battery saver se bahar rakhein.</li>
+        <li>Bas. Jab us tanker ka trip bana ho, location khud us trip par aati hai — phone lock ho tab bhi. Trip na ho to sirf "app juda hai" dikhta hai.</li>
+      </ol>
+      {!tankers.length ? <p className="mt-3 text-sm text-slate-500">Tanker register khaali hai — Wholesale → Fleet mein tanker add karein, phir yahan code banayein.</p> : (
+        <div className="mt-3 overflow-x-auto"><table className="w-full text-sm">
+          <thead><tr><th className="th">Tanker</th><th className="th">Device code</th><th className="th">Aakhri signal</th><th className="th" /></tr></thead>
+          <tbody>{tankers.map((t: any) => (
+            <tr key={t.id}><td className="td font-semibold">🚚 {t.number}</td>
+              <td className="td">{t.tracker_code ? <span className="font-mono font-bold tracking-wider">{t.tracker_code}</span> : <span className="text-slate-400">—</span>}</td>
+              <td className="td text-xs">{t.tracker_code ? seen(t.tracker_seen) : ""}</td>
+              <td className="td text-right"><div className="flex flex-wrap justify-end gap-1.5">
+                {t.tracker_code ? <>
+                  <button className="btn-secondary !py-1 text-xs" onClick={() => copy(t.tracker_code)}>📋 Code</button>
+                  <a className="btn-secondary !py-1 text-xs" target="_blank" rel="noreferrer" href={`https://wa.me/${String(t.driver_phone ?? "").replace(/\D/g, "").replace(/^0/, "92")}?text=${encodeURIComponent(msg(t))}`}>WhatsApp tarika</a>
+                  <button className="btn-secondary !py-1 text-xs" disabled={busy} onClick={() => { if (window.confirm("Naya code? Purana code band ho jayega — app mein bhi naya code daalna hoga.")) make(t.id, true); }}>↻ Naya</button>
+                </> : <button className="btn-primary !py-1 text-xs" disabled={busy} onClick={() => make(t.id)}>Code banayein</button>}
+              </div></td></tr>))}
+          </tbody></table></div>)}
+    </details>
   );
 }

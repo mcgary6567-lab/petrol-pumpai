@@ -97,3 +97,46 @@ test("tanker tracking: trip → driver link → locations (km, moving / stopped 
   assert.equal(ok(await call("manager", "POST", `/api/tanker-trips/${t2.id}/cancel`, {}), "cancel").status, "cancelled");
   assert.equal(ok(await call("", "GET", `/api/track/${t2b.link_token}`), "cancelled view").status, "cancelled");
 });
+
+test("Traccar Client: a tanker's device code — OsmAnd and JSON formats feed its open trip, in the background", async () => {
+  const db = await import("../src/db.js");
+  const tk = db.get("SELECT id, number FROM tankers WHERE tenant_id=1 AND active=1 ORDER BY id LIMIT 1") as any
+    ?? { id: (db.run("INSERT INTO tankers (tenant_id,number,created_at) VALUES (1,'TRC-100',?)", new Date().toISOString()) as any).id, number: "TRC-100" };
+  assert.equal((await call("salesman", "POST", `/api/tankers/${tk.id}/tracker-code`, {})).status, 403);
+  const c1 = ok(await call("manager", "POST", `/api/tankers/${tk.id}/tracker-code`, {}), "code");
+  assert.ok(/^[A-Z0-9]{8}$/.test(c1.tracker_code));
+  assert.equal(ok(await call("manager", "POST", `/api/tankers/${tk.id}/tracker-code`, {}), "same").tracker_code, c1.tracker_code, "made once");
+  const code = c1.tracker_code;
+  const get = (q: string) => fetch(`${base}/api/traccar?${q}`).then(async (r) => ({ status: r.status, data: await r.json().catch(() => null) }));
+
+  // unknown device / no trip yet: refused / just marks the phone connected
+  assert.equal((await get("id=NOPE1234&lat=31.5&lon=74.3")).status, 404);
+  const idle = ok(await get(`id=${code.toLowerCase()}&lat=31.5&lon=74.3&timestamp=${Math.floor(Date.now() / 1000)}`), "no trip");
+  assert.equal(idle.kept, 0);
+  assert.ok(db.get("SELECT tracker_seen FROM tankers WHERE id=?", tk.id)!.tracker_seen, "phone seen");
+
+  // a trip for that tanker: the first point starts it (no button on the phone needed)
+  const trip = ok(await call("manager", "POST", "/api/tanker-trips", { tanker_id: tk.id, to_place: "Pump" }), "trip");
+  db.run("UPDATE tanker_trips SET created_at=? WHERE id=?", new Date(Date.now() - 3600_000).toISOString(), trip.id); // made an hour ago
+  const t0 = Math.floor(Date.now() / 1000) - 600;
+  const r1 = ok(await get(`id=${code}&lat=31.5&lon=74.3&timestamp=${t0}&speed=20&accuracy=8`), "osmand");
+  assert.equal(r1.trip, trip.id); assert.equal(r1.kept, 1);
+  // form POST (older app) and the JSON format (newer app), seconds apart → one kept per 20 s
+  const form = await fetch(`${base}/api/traccar`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `id=${code}&lat=31.52&lon=74.3&timestamp=${t0 + 120}` });
+  assert.equal(form.status, 200);
+  const js = await fetch(`${base}/api/traccar`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ device_id: code, location: { timestamp: new Date((t0 + 240) * 1000).toISOString(), coords: { latitude: 31.54, longitude: 74.3, speed: 11, accuracy: 6 } } }) });
+  assert.equal(js.status, 200, await js.text());
+  const v = ok(await call("manager", "GET", "/api/tanker-trips"), "list").active.find((x: any) => x.id === trip.id);
+  assert.equal(v.status, "running");
+  assert.ok(Math.abs(v.km - 4.45) < 0.2, `km ${v.km}`);
+  assert.ok(Math.abs(v.last_speed - 11) < 0.01, "JSON speed is m/s");
+  const pts = ok(await call("manager", "GET", `/api/tanker-trips/${trip.id}`), "route").points;
+  assert.equal(pts.length, 3);
+  assert.ok(Math.abs(pts[0].speed - 20 * 0.514444) < 0.01, "OsmAnd speed is knots");
+  // a fresh code: the old phone no longer counts
+  const c2 = ok(await call("manager", "POST", `/api/tankers/${tk.id}/tracker-code`, { renew: true }), "renew");
+  assert.notEqual(c2.tracker_code, code);
+  assert.equal((await get(`id=${code}&lat=31.6&lon=74.3`)).status, 404);
+  ok(await call("manager", "POST", `/api/tanker-trips/${trip.id}/arrive`, {}), "close");
+});

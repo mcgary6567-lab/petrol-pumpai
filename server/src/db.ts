@@ -507,6 +507,10 @@ export function migrate() {
     id INTEGER PRIMARY KEY, trip_id INTEGER NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, acc REAL, speed REAL, at TEXT NOT NULL, recv_at TEXT NOT NULL)`);
   db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_pings_trip ON tanker_pings(trip_id, at)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_tanker_trips_tenant ON tanker_trips(tenant_id, status)");
+  // Traccar Client (background location app): each tanker's own device code, set once in the app on the driver's phone
+  addColumn("tankers", "tracker_code", "TEXT");
+  addColumn("tankers", "tracker_seen", "TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tankers_tracker ON tankers(tracker_code)");
   db.exec(`CREATE TABLE IF NOT EXISTS drivers (
     id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT, cnic TEXT, licence_no TEXT,
     licence_expiry TEXT, address TEXT, notes TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`);
