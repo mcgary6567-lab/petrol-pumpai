@@ -67,6 +67,9 @@ test("tanker tracking: trip → driver link → locations (km, moving / stopped 
   assert.equal(v.state, "stopped");
   assert.ok(v.stopped_min >= 99, "stopped since it last moved 150 m");
   assert.equal(v.link_token, T);
+  const live = ok(await call("manager", "GET", "/api/tanker-trips/live"), "live");
+  assert.ok(live.active.some((x: any) => x.id === v.id && x.state === "stopped" && x.token === undefined), "dashboard card list");
+  assert.equal((await call("salesman", "GET", "/api/tanker-trips/live")).status, 403);
   const route = ok(await call("manager", "GET", `/api/tanker-trips/${v.id}`), "route");
   assert.equal(route.points.length, 5);
 

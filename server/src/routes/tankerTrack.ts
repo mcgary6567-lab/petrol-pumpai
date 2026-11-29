@@ -74,6 +74,10 @@ tankerTrack.post("/tankers/:id/tracker-code", requirePerm("stock.manage"), h((re
   return get("SELECT id, number, tracker_code, tracker_seen FROM tankers WHERE id=?", tk.id);
 }));
 
+/** The dashboard card: only the trips on the road right now. */
+tankerTrack.get("/tanker-trips/live", requirePerm("stock.manage"), h((req) =>
+  ({ active: all("SELECT * FROM tanker_trips WHERE tenant_id=? AND status IN ('planned','running') ORDER BY id DESC", tid(req)).map(view) })));
+
 tankerTrack.get("/tanker-trips/:id", requirePerm("stock.manage"), h((req) => {
   const r = ownTrip(tid(req), Number(req.params.id));
   return { trip: view(r), points: all("SELECT lat, lng, speed, at FROM tanker_pings WHERE trip_id=? ORDER BY at, id LIMIT 3000", r.id) };

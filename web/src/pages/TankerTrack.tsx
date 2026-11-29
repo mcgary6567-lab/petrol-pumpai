@@ -2,29 +2,18 @@
  * Tanker tracking (manager / CEO): every running tanker on a map, its route, last seen, speed and km.
  * A trip is made here; the driver gets a link (no login) and his phone sends the location about once a minute.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import { lazy, Suspense, useState } from "react";
 import { api, useApi } from "../lib/api";
 import { Empty, Field, Loading, Modal, PageHeader, useAction, useToast } from "../components/ui";
 import { PRODUCTS, activeProducts, num } from "../lib/format";
 import { Ur } from "../components/VoiceShell";
+import { TANKER_STATE as STATE } from "../components/tankerState";
+const TankerMap = lazy(() => import("../components/TankerMap"));
 
-const STATE: Record<string, { label: string; ur: string; cls: string; dot: string }> = {
-  moving: { label: "Chal raha hai", ur: "چل رہا", cls: "bg-emerald-100 text-emerald-800", dot: "#059669" },
-  stopped: { label: "Ruka hua", ur: "رکا ہوا", cls: "bg-amber-100 text-amber-800", dot: "#d97706" },
-  silent: { label: "Location nahi aa rahi", ur: "لوکیشن بند", cls: "bg-slate-200 text-slate-700", dot: "#64748b" },
-  waiting: { label: "Driver ne shuru nahi kiya", ur: "شروع نہیں", cls: "bg-sky-100 text-sky-800", dot: "#0284c7" },
-  planned: { label: "Driver ne shuru nahi kiya", ur: "شروع نہیں", cls: "bg-sky-100 text-sky-800", dot: "#0284c7" },
-  arrived: { label: "Pohanch gaya", ur: "پہنچ گیا", cls: "bg-emerald-100 text-emerald-800", dot: "#059669" },
-  cancelled: { label: "Cancel", ur: "منسوخ", cls: "bg-rose-100 text-rose-700", dot: "#e11d48" },
-};
 const ago = (min: number | null) => (min == null ? "—" : min < 1 ? "abhi" : min < 60 ? `${min} min pehle` : `${Math.floor(min / 60)} ghante ${min % 60} min pehle`);
 const tm = (s?: string | null) => (s ? new Date(s).toLocaleString("en-PK", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 const linkOf = (token: string) => `${window.location.origin}/t/${token}`;
 const dur = (a?: string | null, b?: string | null) => { if (!a || !b) return "—"; const m = Math.round((Date.parse(b) - Date.parse(a)) / 60_000); return `${Math.floor(m / 60)}h ${m % 60}m`; };
-const pin = (color: string, label: string) => L.divIcon({ className: "", iconSize: [1, 1], iconAnchor: [0, 0],
-  html: `<div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center"><div style="background:${color};color:#fff;font:600 11px system-ui;padding:2px 6px;border-radius:6px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.35)">🚚 ${label}</div><div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:8px solid ${color}"></div></div>` });
 
 export default function TankerTrack() {
   const { data, reload } = useApi<any>("/tanker-trips", 30_000);
@@ -41,7 +30,7 @@ export default function TankerTrack() {
     <div className="space-y-4">
       <PageHeader title="Tanker tracking" subtitle="Driver ke phone se tanker ki location — naqsha, rasta aur alerts"
         actions={<button className="btn-primary" onClick={() => setAdding(true)}>＋ Naya trip · <Ur>نیا ٹرپ</Ur></button>} />
-      <TankerMap trips={data.active} route={route.data} sel={sel} onSel={setSel} />
+      <Suspense fallback={<div className="h-[360px] rounded-xl bg-slate-100 sm:h-[440px]" />}><TankerMap trips={data.active} route={route.data} sel={sel} onSel={setSel} /></Suspense>
       <div className="flex gap-2">{([["live", `Chal rahe (${data.active.length})`], ["done", "Mukammal trips"]] as const).map(([k, l]) => (
         <button key={k} onClick={() => setTab(k)} className={`rounded-full px-3 py-1.5 text-sm font-semibold ${tab === k ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-600"}`}>{l}</button>))}</div>
       {!list.length ? <Empty>{tab === "live" ? "Koi trip nahi chal raha. ＋ Naya trip se shuru karein." : "Abhi koi mukammal trip nahi."}</Empty> : (
@@ -79,44 +68,6 @@ export default function TankerTrack() {
       {link && <LinkBox trip={link} onClose={() => setLink(null)} />}
     </div>
   );
-}
-
-/** OpenStreetMap with every running tanker; a chosen trip also shows its route. */
-function TankerMap({ trips, route, sel, onSel }: { trips: any[]; route: any; sel: number | null; onSel: (id: number) => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const map = useRef<L.Map | null>(null);
-  const layer = useRef<L.LayerGroup | null>(null);
-  const fitted = useRef("");
-  useEffect(() => {
-    if (!box.current || map.current) return;
-    map.current = L.map(box.current, { zoomControl: true }).setView([31.52, 74.35], 7);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap", referrerPolicy: "strict-origin-when-cross-origin" } as any).addTo(map.current);
-    layer.current = L.layerGroup().addTo(map.current);
-    return () => { map.current?.remove(); map.current = null; };
-  }, []);
-  const pts = useMemo(() => (route?.points ?? []).map((p: any) => [p.lat, p.lng] as [number, number]), [route]);
-  useEffect(() => {
-    const m = map.current, g = layer.current; if (!m || !g) return;
-    g.clearLayers();
-    const all: [number, number][] = [];
-    for (const r of trips) if (r.last_lat != null) {
-      const s = STATE[r.state] ?? STATE.planned;
-      L.marker([r.last_lat, r.last_lng], { icon: pin(s.dot, r.tanker_no) }).on("click", () => onSel(r.id)).addTo(g);
-      all.push([r.last_lat, r.last_lng]);
-    }
-    if (sel && pts.length) {
-      L.polyline(pts, { color: "#7c3aed", weight: 4, opacity: 0.8 }).addTo(g);
-      L.circleMarker(pts[0], { radius: 6, color: "#059669", fillOpacity: 1 }).bindTooltip("Shuru").addTo(g);
-      const t = route?.trip; if (t && t.status !== "running" && t.last_lat != null) L.marker([t.last_lat, t.last_lng], { icon: pin("#7c3aed", t.tanker_no) }).addTo(g);
-    }
-    const key = `${sel}:${sel ? pts.length > 0 : all.length}`;
-    if (fitted.current !== key) {
-      const b = sel && pts.length ? pts : all;
-      if (b.length === 1) m.setView(b[0], 13); else if (b.length > 1) m.fitBounds(L.latLngBounds(b), { padding: [30, 30] });
-      fitted.current = key;
-    }
-  }, [trips, pts, sel, route, onSel]);
-  return <div ref={box} className="relative z-0 h-[360px] w-full overflow-hidden rounded-xl border border-slate-200 sm:h-[440px]" aria-label="Tankers ka naqsha" />;
 }
 
 function NewTrip({ data, onClose, onDone }: { data: any; onClose: () => void; onDone: (r: any) => void }) {
