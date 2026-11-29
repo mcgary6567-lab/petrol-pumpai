@@ -33,7 +33,8 @@ export const STOP_ALERT_MIN = 60, SILENT_ALERT_MIN = 30;
 export function tankerCfg(t: number) {
   const n = (k: string, d: number) => { const v = Number(getSetting(t, k, String(d))); return Number.isFinite(v) ? v : d; };
   return { speed: n("tanker_speed_kmh", 70), nightFrom: n("tanker_night_from", 0), nightTo: n("tanker_night_to", 5), stopMin: n("tanker_stop_min", 20),
-    keepDays: n("tanker_keep_days", 90), idleDays: n("tanker_idle_days", 3), etaNotify: n("tanker_eta_notify_min", 30), lowBattery: n("tanker_low_battery", 15) };
+    keepDays: n("tanker_keep_days", 90), idleDays: n("tanker_idle_days", 3), etaNotify: n("tanker_eta_notify_min", 30), lowBattery: n("tanker_low_battery", 15),
+    autoTrip: n("tanker_auto_trip", 0) };
 }
 
 /** metres between two points (haversine) */
@@ -166,11 +167,11 @@ tankerTrack.delete("/tanker-places/:id", requirePerm("stock.manage"), h((req) =>
 
 /* ---- settings ---- */
 const SETTING_KEYS: Record<string, string> = { speed: "tanker_speed_kmh", nightFrom: "tanker_night_from", nightTo: "tanker_night_to", stopMin: "tanker_stop_min",
-  keepDays: "tanker_keep_days", idleDays: "tanker_idle_days", etaNotify: "tanker_eta_notify_min", lowBattery: "tanker_low_battery" };
+  keepDays: "tanker_keep_days", idleDays: "tanker_idle_days", etaNotify: "tanker_eta_notify_min", lowBattery: "tanker_low_battery", autoTrip: "tanker_auto_trip" };
 tankerTrack.put("/tanker-settings", requirePerm("stock.manage"), h((req) => {
   const t = tid(req);
   const b = parse(z.object({ speed: z.number().min(20).max(150), nightFrom: z.number().int().min(0).max(23), nightTo: z.number().int().min(0).max(23), stopMin: z.number().min(5).max(240),
-    keepDays: z.number().int().min(7).max(730), idleDays: z.number().int().min(1).max(60), etaNotify: z.number().int().min(5).max(180), lowBattery: z.number().min(5).max(50) }).partial(), req.body);
+    keepDays: z.number().int().min(7).max(730), idleDays: z.number().int().min(1).max(60), etaNotify: z.number().int().min(5).max(180), lowBattery: z.number().min(5).max(50), autoTrip: z.number().int().min(0).max(1) }).partial(), req.body);
   for (const [k, v] of Object.entries(b)) if (v != null) setSetting(t, SETTING_KEYS[k], String(v));
   audit(t, req.user!, "tanker.settings", "tanker", b);
   return tankerCfg(t);
@@ -282,9 +283,8 @@ const tripBody = z.object({
   client_name: z.string().trim().max(60).optional().nullable(), client_phone: z.string().trim().max(20).optional().nullable(),
   product: z.string().trim().max(12).optional().nullable(), litres: z.number().min(0).max(100000).optional().nullable(), note: z.string().trim().max(200).optional().nullable(),
 });
-tankerTrack.post("/tanker-trips", requirePerm("stock.manage"), h((req) => {
-  const t = tid(req);
-  const b = parse(tripBody, req.body);
+/** make a trip (manager form, one-click repeat, or the automatic trip when a Traccar tanker leaves a place) */
+export function createTrip(t: number, by: { id: number; name: string } | null, b: z.infer<typeof tripBody>, opts: { start?: boolean } = {}) {
   const tk = b.tanker_id ? get("SELECT * FROM tankers WHERE id=? AND tenant_id=?", b.tanker_id, t) : null;
   if (b.tanker_id && !tk) throw new AppError(400, "Tanker nahi mila");
   const tankerNo = String(tk?.number ?? b.tanker_no ?? "").trim().toUpperCase();
@@ -292,19 +292,54 @@ tankerTrack.post("/tanker-trips", requirePerm("stock.manage"), h((req) => {
   const dId = b.driver_id ?? tk?.driver_id ?? null;
   const d = dId ? get("SELECT * FROM drivers WHERE id=? AND tenant_id=?", dId, t) : null;
   if (b.driver_id && !d) throw new AppError(400, "Driver nahi mila");
-  const fromPl = b.from_place_id ? get("SELECT * FROM tanker_places WHERE id=? AND tenant_id=?", b.from_place_id, t) : null;
-  const toPl = b.to_place_id ? get("SELECT * FROM tanker_places WHERE id=? AND tenant_id=?", b.to_place_id, t) : null;
+  const fromPl = b.from_place_id ? get("SELECT * FROM tanker_places WHERE id=? AND tenant_id=? AND active=1", b.from_place_id, t) : null;
+  const toPl = b.to_place_id ? get("SELECT * FROM tanker_places WHERE id=? AND tenant_id=? AND active=1", b.to_place_id, t) : null;
   if ((b.from_place_id && !fromPl) || (b.to_place_id && !toPl)) throw new AppError(400, "Jagah nahi mili");
   if (get("SELECT id FROM tanker_trips WHERE tenant_id=? AND tanker_no=? AND status IN ('planned','running')", t, tankerNo))
     throw new AppError(400, `${tankerNo} ka trip pehle se chal raha hai — pehle us ko "Pohanch gaya" ya Cancel karein`);
+  const at = now();
   const { id } = run(`INSERT INTO tanker_trips (tenant_id,tanker_id,tanker_no,driver_id,driver_name,driver_phone,from_place,to_place,from_place_id,to_place_id,to_lat,to_lng,
-      client_name,client_phone,client_token,product,litres,note,token,status,created_by,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'planned',?,?)`, t, tk?.id ?? null, tankerNo, d?.id ?? null, (b.driver_name || d?.name || null), (b.driver_phone || d?.phone || null),
+      client_name,client_phone,client_token,product,litres,note,token,status,created_by,created_at,started_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t, tk?.id ?? null, tankerNo, d?.id ?? null, (b.driver_name || d?.name || null), (b.driver_phone || d?.phone || null),
     fromPl?.name ?? (b.from_place || null), toPl?.name ?? (b.to_place || null), fromPl?.id ?? null, toPl?.id ?? null, toPl?.lat ?? null, toPl?.lng ?? null,
-    b.client_name || null, b.client_phone || null, newToken(), b.product || null, b.litres ?? null, b.note || null, newToken(), req.user!.name, now());
-  audit(t, req.user!, "tanker_trip.create", `trip:${id}`, { tanker: tankerNo }); bump(t);
-  return view(get("SELECT * FROM tanker_trips WHERE id=?", id));
+    b.client_name || null, b.client_phone || null, newToken(), b.product || null, b.litres ?? null, b.note || null, newToken(),
+    opts.start ? "running" : "planned", by?.name ?? "Auto (Traccar)", at, opts.start ? at : null);
+  audit(t, by, "tanker_trip.create", `trip:${id}`, { tanker: tankerNo, auto: !by }); bump(t);
+  return get("SELECT * FROM tanker_trips WHERE id=?", id)!;
+}
+tankerTrack.post("/tanker-trips", requirePerm("stock.manage"), h((req) => view(createTrip(tid(req), req.user!, parse(tripBody, req.body)))));
+
+/** one click: the same trip again (tanker, driver, from → to, client, fuel, litres) */
+const repeatOf = (src: any) => ({ tanker_id: src.tanker_id ?? null, tanker_no: src.tanker_id ? null : src.tanker_no, driver_id: src.driver_id ?? null,
+  driver_name: src.driver_id ? null : src.driver_name, driver_phone: src.driver_phone, from_place_id: src.from_place_id ?? null, from_place: src.from_place_id ? null : src.from_place,
+  to_place_id: src.to_place_id ?? null, to_place: src.to_place_id ? null : src.to_place, client_name: src.client_name, client_phone: src.client_phone,
+  product: src.product, litres: src.litres, note: null });
+const livePlace = (t: number, id: number | null) => (id ? Boolean(get("SELECT id FROM tanker_places WHERE id=? AND tenant_id=? AND active=1", id, t)) : true);
+tankerTrack.post("/tanker-trips/:id/repeat", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req);
+  const src = ownTrip(t, Number(req.params.id));
+  const b = repeatOf(src);
+  if (!livePlace(t, b.from_place_id)) { b.from_place_id = null; b.from_place = src.from_place; }
+  if (!livePlace(t, b.to_place_id)) { b.to_place_id = null; b.to_place = src.to_place; }
+  return view(createTrip(t, req.user!, b));
 }));
+
+/** the usual routes, for one-click trips: per tanker, its most travelled from → to in the last 90 days (the latest trip of
+ *  each route is the one repeated, so the driver / client / litres are the latest) */
+export function usualRoutes(t: number, limit = 12) {
+  const since = new Date(Date.now() - 90 * 86_400_000).toISOString();
+  const rows = all(`SELECT tanker_no, COALESCE(from_place_id, -1) fp, COALESCE(from_place,'') fn, COALESCE(to_place_id, -1) tp, COALESCE(to_place,'') tn, COUNT(*) times, MAX(id) last_id, MAX(created_at) last_at
+      FROM tanker_trips WHERE tenant_id=? AND status<>'cancelled' AND created_at >= ? AND (from_place IS NOT NULL OR to_place IS NOT NULL)
+      GROUP BY tanker_no, fp, fn, tp, tn ORDER BY times DESC, last_at DESC`, t, since);
+  const busy = new Set(all("SELECT tanker_no FROM tanker_trips WHERE tenant_id=? AND status IN ('planned','running')", t).map((x) => x.tanker_no as string));
+  return rows.slice(0, limit).map((r) => {
+    const last = get("SELECT * FROM tanker_trips WHERE id=?", r.last_id)!;
+    const traccar = last.tanker_id ? Boolean(get("SELECT tracker_code FROM tankers WHERE id=? AND tracker_code IS NOT NULL", last.tanker_id)) : false;
+    return { trip_id: r.last_id, tanker_no: r.tanker_no, from_place: last.from_place, to_place: last.to_place, driver_name: last.driver_name, client_name: last.client_name,
+      product: last.product, litres: last.litres, times: r.times, last_at: r.last_at, busy: busy.has(r.tanker_no as string), traccar };
+  });
+}
+tankerTrack.get("/tanker-quick", requirePerm("stock.manage"), h((req) => usualRoutes(tid(req))));
 
 /** close a trip (by the manager, the driver's button, or entering the destination) and tell the managers */
 function closeTrip(r: any, how: "manager" | "driver" | "auto", at = now()) {
@@ -567,6 +602,12 @@ const traccar = h((req) => {
       if (tk.anchor_lat == null) run("UPDATE tankers SET anchor_lat=?, anchor_lng=? WHERE id=?", p.lat, p.lng, tk.id);
       else if (distM({ lat: tk.anchor_lat, lng: tk.anchor_lng }, p) > 1000) {
         const at = now();
+        // automatic trip (Settings → on): the tanker left a saved place — start its usual trip from there, no click needed
+        const auto = tankerCfg(tk.tenant_id).autoTrip ? autoTrip(tk, { lat: tk.anchor_lat, lng: tk.anchor_lng }) : null;
+        if (auto) {
+          run("UPDATE tankers SET anchor_lat=NULL, anchor_lng=NULL, last_lat=?, last_lng=?, last_at=? WHERE id=?", p.lat, p.lng, at, tk.id);
+          return { ok: true, trip: auto.id, auto: true, kept: addPoints(get("SELECT * FROM tanker_trips WHERE id=?", auto.id), points.slice(0, 300), battery) };
+        }
         event({ tenant_id: tk.tenant_id, id: null, tanker_id: tk.id, tanker_no: String(tk.number).toUpperCase(), driver_name: null }, "no_trip", at, null, p, null);
         alertAll(tk.tenant_id, { type: "tanker_no_trip", title: `🚫 ${String(tk.number).toUpperCase()} bina trip ke chal raha hai`, body: `Koi trip nahi bana. Location: ${mapLink(p)}`,
           dedupe_key: `tanker-notrip-${tk.id}-${at.slice(0, 13)}` }, { tanker_id: tk.id });
@@ -583,3 +624,26 @@ const traccar = h((req) => {
 });
 tankerTrackPublic.get("/traccar", traccar);
 tankerTrackPublic.post("/traccar", traccar);
+
+/** The automatic trip: a Traccar tanker with no open trip moved off a saved place → its usual trip from that place (the
+ *  latest of its most travelled route starting there) begins by itself, and the managers are told. Null when the place
+ *  is not saved or the tanker never went anywhere from it. */
+function autoTrip(tk: any, from: { lat: number; lng: number }) {
+  const t = tk.tenant_id as number;
+  const pl = placeAt(placesOf(t), from);
+  if (!pl) return null;
+  const no = String(tk.number).toUpperCase();
+  const r = get(`SELECT to_place_id, to_place, COUNT(*) n, MAX(id) last_id FROM tanker_trips WHERE tenant_id=? AND tanker_no=? AND from_place_id=? AND status<>'cancelled'
+      GROUP BY COALESCE(to_place_id, -1), COALESCE(to_place, '') ORDER BY n DESC, last_id DESC LIMIT 1`, t, no, pl.id);
+  if (!r) return null;
+  const src = get("SELECT * FROM tanker_trips WHERE id=?", r.last_id)!;
+  const b = repeatOf(src);
+  if (!livePlace(t, b.to_place_id)) { b.to_place_id = null; b.to_place = src.to_place; }
+  b.from_place_id = pl.id; b.from_place = null;
+  try {
+    const trip = createTrip(t, null, b, { start: true });
+    notify(t, staff(t, ["admin", "manager"]), { type: "tanker_auto_trip", data: { trip_id: trip.id }, whatsapp: false,
+      title: `🤖 ${no} ka trip khud shuru — ${pl.name} → ${trip.to_place ?? "—"}`, body: "Traccar ne tanker ko jagah se nikalte dekha. Ghalat ho to Tanker tracking mein Cancel karein." }).catch(() => {});
+    return trip;
+  } catch { return null; }
+}

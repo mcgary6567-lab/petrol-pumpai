@@ -37,9 +37,18 @@ export default function TankerTrack() {
   const [pick, setPick] = useState<{ lat: number; lng: number } | null>(null);
   const [picking, setPicking] = useState(false);
   const { run, busy } = useAction();
+  const quick = useApi<any[]>("/tanker-quick");
+  const toast = useToast();
+  // one click: the same trip again → its links (with Traccar the tanker's phone feeds it by itself)
+  const again = (id: number) => run(() => api(`/tanker-trips/${id}/repeat`, { body: {} }), "Trip ban gaya").then((r: any) => {
+    if (!r) return;
+    reload(); quick.reload(); setTab("live");
+    const tc = data?.tankers.some((t: any) => t.tracker_code && (t.id === r.tanker_id || t.number === r.tanker_no));
+    if (tc) toast("ok", `${r.tanker_no}: Traccar wala phone chalte hi tracking khud shuru`); else setLink(r);
+  });
   // a trip opened / closed → the lists; a new point on the chosen trip → its route
   const activeIds = (live?.active ?? []).map((x) => `${x.id}:${x.status}`).join(",");
-  useEffect(() => { if (live) reload(); }, [activeIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (live) { reload(); quick.reload(); } }, [activeIds]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (sel && cursor == null) route.reload(); }, [live?.version]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setCursor(null); }, [sel]);
   const act = (id: number, a: "arrive" | "cancel") => run(() => api(`/tanker-trips/${id}/${a}`, { body: {} }), a === "arrive" ? "Trip band — pohanch gaya" : "Trip cancel").then(reload);
@@ -58,13 +67,14 @@ export default function TankerTrack() {
       {sel && route.data && <RoutePanel r={route.data} cursor={cursor} setCursor={setCursor} onClose={() => setSel(null)} />}
       <div className="flex flex-wrap gap-2">{tabs.map(([k, l]) => (
         <button key={k} onClick={() => setTab(k)} className={`rounded-full px-3 py-1.5 text-sm font-semibold ${tab === k ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-600"}`}>{l}</button>))}</div>
-      {tab === "history" ? <History data={data} onOpen={(id) => { setSel(id); window.scrollTo({ top: 0, behavior: "smooth" }); }} /> : tab === "report" ? <Report /> : tab === "places" ? <Places data={data} reload={reload} pick={pick} setPick={setPick} picking={picking} setPicking={setPicking} />
+      {tab === "history" ? <History data={data} onRepeat={again} busy={busy} onOpen={(id) => { setSel(id); window.scrollTo({ top: 0, behavior: "smooth" }); }} /> : tab === "report" ? <Report /> : tab === "places" ? <Places data={data} reload={reload} pick={pick} setPick={setPick} picking={picking} setPicking={setPicking} />
         : tab === "settings" ? <Settings s={data.settings} onSaved={reload} /> : <>
+        {tab === "live" && <QuickTrips rows={quick.data ?? []} busy={busy} onGo={again} />}
         {tab === "live" && data.idle?.length > 0 && <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">😴 Khaali tankers ({data.settings.idleDays}+ din se koi trip nahi): {data.idle.map((x: any) => `${x.number}${x.idle_days != null ? ` (${x.idle_days} din)` : " (kabhi nahi)"}`).join(", ")}</p>}
         {!list.length ? <Empty>{tab === "live" ? "Koi trip nahi chal raha. ＋ Naya trip se shuru karein." : "Abhi koi mukammal trip nahi."}</Empty> : (
           <div className="grid gap-3 md:grid-cols-2">
             {list.map((r: any) => <TripCard key={r.id} r={r} sel={sel === r.id} traccar={data.tankers.some((t: any) => t.tracker_code && (t.id === r.tanker_id || t.number === r.tanker_no))}
-              places={data.places} busy={busy} onSel={() => setSel(sel === r.id ? null : r.id)} onLink={() => setLink(r)} onAct={(a) => act(r.id, a)} />)}
+              places={data.places} busy={busy} onSel={() => setSel(sel === r.id ? null : r.id)} onLink={() => setLink(r)} onAct={(a) => act(r.id, a)} onRepeat={() => again(r.id)} />)}
           </div>)}
         <p className="text-xs text-slate-500">Link wala tareeqa: location tab tak jati hai jab tak driver ke phone par page khula ho. Background ke liye <b>📱 Traccar app</b>. Alerts: anjaan jagah {data.settings.stopMin}+ min ruka, 30 min location band, over-speed ({data.settings.speed} km/h), raat ({data.settings.nightFrom}:00–{data.settings.nightTo}:00), battery kam, bina trip ke chalna.</p>
         <TraccarSetup tankers={data.tankers} onChange={reload} />
@@ -75,7 +85,28 @@ export default function TankerTrack() {
   );
 }
 
-function TripCard({ r, sel, traccar, places, busy, onSel, onLink, onAct }: { r: any; sel: boolean; traccar: boolean; places: any[]; busy: boolean; onSel: () => void; onLink: () => void; onAct: (a: "arrive" | "cancel") => void }) {
+/** ⚡ Jaldi trip: each tanker's usual routes (last 90 days) — one tap makes the same trip again and starts tracking */
+function QuickTrips({ rows, busy, onGo }: { rows: any[]; busy: boolean; onGo: (tripId: number) => void }) {
+  if (!rows.length) return null;
+  return (
+    <div className="card p-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-semibold">⚡ Jaldi trip · <Ur>ایک کلک ٹرپ</Ur></h3>
+        <span className="text-xs text-slate-500">Aksar wale raste — dabate hi wahi tanker, driver, rasta, fuel ka naya trip</span>
+      </div>
+      <div className="flex flex-wrap gap-2">{rows.map((q) => (
+        <button key={q.trip_id} disabled={busy || q.busy} onClick={() => onGo(q.trip_id)} title={q.busy ? "Is tanker ka trip pehle se chal raha hai" : "Ek click mein trip shuru"}
+          className={`rounded-xl border px-3 py-2 text-left text-sm transition ${q.busy ? "cursor-not-allowed border-slate-200 bg-slate-50 opacity-60" : "border-brand-200 bg-brand-50 hover:bg-brand-100 active:scale-95"}`}>
+          <div className="font-bold">🚚 {q.tanker_no} {q.traccar && <span className="ml-1 rounded bg-violet-100 px-1 text-[10px] font-semibold text-violet-800">📱</span>}
+            <span className="ml-1 rounded-full bg-white px-1.5 text-[11px] font-semibold text-slate-600">{q.times} dafa</span></div>
+          <div className="text-xs text-slate-700">{q.from_place || "—"} → {q.to_place || "—"}</div>
+          <div className="text-[11px] text-slate-500">{[q.driver_name, q.product ? PRODUCTS[q.product] ?? q.product : null, q.litres ? `${num(q.litres)} L` : null].filter(Boolean).join(" · ")}{q.busy ? " · chal raha hai" : ""}</div>
+        </button>))}</div>
+    </div>
+  );
+}
+
+function TripCard({ r, sel, traccar, places, busy, onSel, onLink, onAct, onRepeat }: { r: any; sel: boolean; traccar: boolean; places: any[]; busy: boolean; onSel: () => void; onLink: () => void; onAct: (a: "arrive" | "cancel") => void; onRepeat: () => void }) {
   const s = STATE[r.state] ?? STATE.planned;
   const open = r.status === "planned" || r.status === "running";
   const toPump = r.to_place_id && places.find((p) => p.id === r.to_place_id)?.kind === "pump";
@@ -112,6 +143,7 @@ function TripCard({ r, sel, traccar, places, busy, onSel, onLink, onAct }: { r: 
           <button className="btn-primary !py-1.5 text-sm" disabled={busy} onClick={() => onAct("arrive")}>✅ Pohanch gaya</button>
           <button className="btn-secondary !py-1.5 text-sm text-rose-700" disabled={busy} onClick={() => onAct("cancel")}>Cancel</button>
         </>}
+        {!open && <button className="btn-secondary !py-1.5 text-sm" disabled={busy} onClick={onRepeat}>🔁 Dobara · <Ur>دوبارہ</Ur></button>}
         {r.status === "arrived" && toPump && <Link className="btn-primary !bg-emerald-600 !py-1.5 text-sm"
           to={`/stock?receive=1&tanker=${encodeURIComponent(r.tanker_no)}${r.litres ? `&litres=${r.litres}` : ""}${r.product ? `&product=${r.product}` : ""}`}>⛽ Tanker receive karein</Link>}
       </div>
@@ -220,6 +252,11 @@ function Settings({ s, onSaved }: { s: any; onSaved: () => void }) {
         {F("idleDays", "Khaali tanker (din)")}
         {F("keepDays", "Location points rakhein (din)", "Is se purane points saaf; khulasa rehta hai")}
       </div>
+      <label className="flex items-start gap-2 rounded-lg bg-violet-50 p-3 text-sm">
+        <input type="checkbox" className="mt-1" checked={f.autoTrip === "1"} onChange={(e) => setF({ ...f, autoTrip: e.target.checked ? "1" : "0" })} />
+        <span><b>🤖 Khud trip (Traccar tankers)</b> — tanker kisi save ki hui jagah (depot / pump) se nikle aur koi trip na chal raha ho, to us jagah se uska <b>aksar wala trip</b> khud shuru ho jaye; aap ko notification aayegi. Ghalat ho to Cancel kar dein.
+          <span className="block text-xs text-slate-500" lang="ur" dir="rtl">ٹینکر ڈپو سے نکلے تو ٹرپ خود شروع</span></span>
+      </label>
       <button className="btn-primary" disabled={busy}>Save</button>
     </form>
   );
@@ -228,7 +265,7 @@ function Settings({ s, onSaved }: { s: any; onSaved: () => void }) {
 /** History: every past trip with filters (quick ranges, dates, tanker, driver, place, status, only flagged, search), totals,
  *  pages, Excel / print, and one tanker's whole day on one map. Tap a trip to see its route + replay on the map above. */
 const ROUTE_COLORS = ["#7c3aed", "#0284c7", "#ea580c", "#059669", "#db2777", "#ca8a04"];
-function History({ data, onOpen }: { data: any; onOpen: (id: number) => void }) {
+function History({ data, onOpen, onRepeat, busy }: { data: any; onOpen: (id: number) => void; onRepeat: (id: number) => void; busy: boolean }) {
   const [f, setF] = useState({ from: daysAgo(6), to: pkToday(), tanker: "", driver: "", place: "", status: "all", flagged: false, q: "" });
   const [page, setPage] = useState(1);
   const [dayView, setDayView] = useState({ tanker: "", date: pkToday() });
@@ -295,7 +332,9 @@ function History({ data, onOpen }: { data: any; onOpen: (id: number) => void }) 
               <td className="td whitespace-nowrap text-xs">{mins(r.minutes)}<div className="text-slate-500">ruka {mins(r.stop_min)}</div></td>
               <td className="td text-xs">{r.depot_min ? mins(r.depot_min) : "—"}</td>
               <td className="td text-xs">{[r.unknown_stops ? `⏸×${r.unknown_stops}` : "", r.overspeed ? `🏎×${r.overspeed}` : "", r.night ? `🌙×${r.night}` : "", r.low_battery ? "🔋" : ""].filter(Boolean).join(" ") || <span className="text-emerald-700">✓</span>}</td>
-              <td className="td text-xs text-brand-700 underline">{r.points ? "Rasta →" : "rasta mit gaya"}</td>
+              <td className="td whitespace-nowrap text-xs"><span className="text-brand-700 underline">{r.points ? "Rasta →" : "rasta mit gaya"}</span>
+                {r.status !== "running" && r.status !== "planned" && <button type="button" disabled={busy} title="Yahi trip dobara" className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700 hover:bg-slate-200"
+                  onClick={(e) => { e.stopPropagation(); onRepeat(r.id); }}>🔁 Dobara</button>}</td>
             </tr>))}</tbody></table>}
       </div>
       {h && h.pages > 1 && <div className="flex items-center justify-center gap-3 text-sm">

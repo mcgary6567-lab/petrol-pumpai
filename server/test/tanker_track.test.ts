@@ -263,3 +263,53 @@ test("Tanker history: filters (dates, tanker, driver, status, flagged, search), 
   const d = ok(await call("manager", "GET", `/api/tanker-history/day?tanker=TLR-5820&date=${day(0)}`), "day");
   assert.ok(d.trips.length >= 1 && d.trips.every((x: any) => x.trip.tanker_no === "TLR-5820"));
 });
+
+test("One-click trips: usual routes, Dobara (repeat), and the automatic trip when a Traccar tanker leaves a saved place", async () => {
+  const db = await import("../src/db.js");
+  const at = new Date().toISOString();
+  const tk = { id: (db.run("INSERT INTO tankers (tenant_id,number,created_at) VALUES (1,'RPT-777',?)", at) as any).id, no: "RPT-777" };
+  const A = ok(await call("manager", "POST", "/api/tanker-places", { name: "Rpt depot", kind: "depot", lat: 30.10, lng: 73.10, radius_m: 300 }), "A");
+  const B = ok(await call("manager", "POST", "/api/tanker-places", { name: "Rpt pump", kind: "pump", lat: 30.30, lng: 73.10, radius_m: 300 }), "B");
+  // three trips A → B, one elsewhere
+  for (let i = 0; i < 3; i++) {
+    const t = ok(await call("manager", "POST", "/api/tanker-trips", { tanker_id: tk.id, driver_name: "Rafiq", from_place_id: A.id, to_place_id: B.id, product: "HSD", litres: 20000 + i }), "trip");
+    ok(await call("manager", "POST", `/api/tanker-trips/${t.id}/arrive`, {}), "arrive");
+  }
+  const o = ok(await call("manager", "POST", "/api/tanker-trips", { tanker_id: tk.id, from_place_id: A.id, to_place: "Kahin aur" }), "other");
+  ok(await call("manager", "POST", `/api/tanker-trips/${o.id}/arrive`, {}), "arrive");
+
+  assert.equal((await call("salesman", "GET", "/api/tanker-quick")).status, 403);
+  const q = ok(await call("manager", "GET", "/api/tanker-quick"), "quick").filter((r: any) => r.tanker_no === tk.no);
+  assert.equal(q[0].times, 3); assert.equal(q[0].from_place, "Rpt depot"); assert.equal(q[0].to_place, "Rpt pump");
+  assert.equal(q[0].litres, 20002, "latest trip's litres"); assert.equal(q[0].busy, false);
+
+  // Dobara: one click → same tanker / driver / route / fuel, a fresh driver link
+  const r = ok(await call("manager", "POST", `/api/tanker-trips/${q[0].trip_id}/repeat`, {}), "repeat");
+  assert.deepEqual([r.tanker_no, r.driver_name, r.from_place, r.to_place, r.product, r.litres, r.status], [tk.no, "Rafiq", "Rpt depot", "Rpt pump", "HSD", 20002, "planned"]);
+  assert.ok(r.link_token);
+  assert.equal((await call("manager", "POST", `/api/tanker-trips/${q[0].trip_id}/repeat`, {})).status, 400, "already on a trip");
+  assert.equal(ok(await call("manager", "GET", "/api/tanker-quick"), "busy").find((x: any) => x.tanker_no === tk.no).busy, true);
+  ok(await call("manager", "POST", `/api/tanker-trips/${r.id}/cancel`, {}), "cancel");
+
+  // the automatic trip: off by default → only the no-trip alert
+  const code = ok(await call("manager", "POST", `/api/tankers/${tk.id}/tracker-code`, {}), "code").tracker_code;
+  const g = (lat: number) => fetch(`${base}/api/traccar?id=${code}&lat=${lat}&lon=73.10`).then((x) => x.json());
+  await g(30.10); await g(30.12);
+  assert.equal(db.get("SELECT COUNT(*) n FROM tanker_trips WHERE tanker_no=? AND status IN ('planned','running')", tk.no)!.n, 0, "off by default");
+  // switched on: parked at the depot, then leaves it → its usual trip (depot → pump) starts by itself and is tracked
+  ok(await call("manager", "PUT", "/api/tanker-settings", { autoTrip: 1 }), "on");
+  assert.equal(ok(await call("manager", "GET", "/api/tanker-trips"), "s").settings.autoTrip, 1);
+  db.run("UPDATE tankers SET anchor_lat=NULL, anchor_lng=NULL WHERE id=?", tk.id);
+  await g(30.10);
+  const res = await g(30.12);
+  assert.equal(res.auto, true);
+  const auto = db.get("SELECT * FROM tanker_trips WHERE id=?", res.trip)!;
+  assert.deepEqual([auto.status, auto.from_place, auto.to_place, auto.driver_name, auto.created_by], ["running", "Rpt depot", "Rpt pump", "Rafiq", "Auto (Traccar)"]);
+  assert.ok(db.get("SELECT id FROM notifications WHERE type='tanker_auto_trip'"), "managers told");
+  assert.equal(db.get("SELECT COUNT(*) n FROM tanker_pings WHERE trip_id=?", auto.id)!.n, 1, "the point is on the trip");
+  // a tanker leaving somewhere unknown: no trip made
+  ok(await call("manager", "POST", `/api/tanker-trips/${auto.id}/cancel`, {}), "cancel auto");
+  db.run("UPDATE tankers SET anchor_lat=NULL, anchor_lng=NULL WHERE id=?", tk.id);
+  await g(29.50); assert.equal((await g(29.52)).auto, undefined);
+  ok(await call("manager", "PUT", "/api/tanker-settings", { autoTrip: 0 }), "off");
+});
