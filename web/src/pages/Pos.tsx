@@ -104,7 +104,7 @@ export default function Pos() {
     return () => { live = false; };
   }, [entryDate, posStation]);
   const [pay, setPay] = useState<string | null>(null);
-  const [khata, setKhata] = useState<{ account: any; vehicle: string; slip: string; photo_id?: number | null; pending?: boolean; discount?: number; cashOn?: boolean; cashBack?: number; cashBackLitres?: number; fullCash?: boolean; itemsOn?: boolean; itemsCost?: number; itemsNote?: string } | null>(null);
+  const [khata, setKhata] = useState<{ account: any; vehicle: string; slip: string; photo_id?: number | null; pending?: boolean; discount?: number; cashOn?: boolean; cashBack?: number; cashBackLitres?: number; topIsNozzle?: boolean; fullCash?: boolean; itemsOn?: boolean; itemsCost?: number; itemsNote?: string } | null>(null);
   // direct (walk-in) discount on a cash / card / online sale: fixed rupees or Rs per litre; the reference (who / why) is typed right after saving
   const [direct, setDirect] = useState<{ value: number } | null>(null);
   const [pickDirect, setPickDirect] = useState(false);
@@ -192,8 +192,16 @@ export default function Pos() {
   // "poora parcha cash" (fullCash), or shop saman against a parchi with nothing pumped: no nozzle litres, readiness
   // comes from the parchi litres. With fuel pumped as well, the main amount is the nozzle leg and baqi litres are extra.
   const fullCashKhata = pay === "khata" && Boolean(khata?.cashOn && (khata?.fullCash || (khata?.itemsOn && !(value > 0))));
-  const amountReady = fullCashKhata ? (khata!.cashBackLitres ?? 0) > 0 && rate > 0 : value > 0;
-  const khataNeeds = pay === "khata" && khata?.cashOn && !amountReady ? (fullCashKhata ? (khata.fullCash ? "Parchi litres likhein" : "Nozzle amount ya Baqi litres likhein") : "Amount / litres likhein") : null;
+  // "parchi se kam tel · baqi cash": by default the number typed above is the PARCHI's total (what the slip says), so the
+  // nozzle gave parchi − baqi litres; the salesman can switch it to mean the nozzle litres (then baqi comes on top)
+  const baqiMode = pay === "khata" && Boolean(khata?.cashOn && !khata?.fullCash && !khata?.itemsOn && !khata?.pending);
+  const topParchi = baqiMode && !khata?.topIsNozzle;
+  const baqiL = baqiMode ? (khata?.cashBackLitres ?? 0) : 0;
+  const nozzleL = topParchi ? Math.max(0, Math.round((litres - baqiL) * 1000) / 1000) : litres;
+  const parchiL = topParchi ? litres : litres + baqiL;
+  const baqiTooBig = topParchi && baqiL > 0 && baqiL >= litres - 0.0005;
+  const amountReady = (fullCashKhata ? (khata!.cashBackLitres ?? 0) > 0 && rate > 0 : value > 0) && !baqiTooBig;
+  const khataNeeds = baqiTooBig ? "Baqi litres parchi ke kul litres se kam hone chahiye" : pay === "khata" && khata?.cashOn && !amountReady ? (fullCashKhata ? (khata.fullCash ? "Parchi litres likhein" : "Nozzle amount ya Baqi litres likhein") : "Amount / litres likhein") : null;
   const ready = Boolean(product && amountReady && pay && (pay !== "khata" || khata) && (pay !== "loyalty" || pointsCust) && (pay !== "coupon" || coupon) && (pay !== "wallet" || walletAcct) && (pay !== "wholesale" || (ws && wsRate > 0))) && (!discount || discount < amount) && !directOver;
   const reset = () => { setProduct(null); setEntry(""); setPay(null); setKhata(null); setWs(null); setMode("amount"); setHeard(null); setPointsCust(null); setCoupon(null); setWalletAcct(null); setCardBank(null); setDirect(null); setRefText(""); };
 
@@ -250,6 +258,8 @@ export default function Pos() {
       Object.assign(body, { customer_id: khata.account.id, vehicle_no: khata.vehicle || null, slip_no: khata.slip || null, photo_id: khata.photo_id ?? null, ...(khata.pending ? { pending: true } : {}), ...(khata.discount && khata.discount > 0 ? { discount: khata.discount } : {}), ...(!khata.pending && khata.cashOn && (khata.cashBackLitres ?? 0) > 0 ? { cash_back: cashDi, cash_back_litres: khata.cashBackLitres, ...(itemsCost > 0 ? { items_cost: itemsCost, items_note: khata.itemsNote?.trim() || null } : {}) } : {}) });
       // "poora parcha cash": no fuel pumped — drop the main litres/amount so the server records 0 pumped litres
       if (fullCashKhata) { delete body.litres; delete body.amount; }
+      // parchi total typed above: the nozzle leg is parchi − baqi (the khata still gets the whole parchi)
+      if (topParchi && baqiL > 0) { delete body.amount; body.litres = nozzleL; }
     }
     if (pay === "loyalty" && pointsCust) body.customer_id = pointsCust.id;
     if (pay === "coupon" && coupon) body.coupon_code = coupon.code;
@@ -542,13 +552,16 @@ export default function Pos() {
                   );
                 })()}
                 {khata.cashOn && (() => {
-                  const pumped = fullCashKhata ? 0 : (litres || 0);
+                  const pumped = fullCashKhata ? 0 : (nozzleL || 0);
                   const baqiVal = Math.round((khata.cashBackLitres || 0) * (rate || 0));
                   const itemsCost = khata.itemsOn ? (khata.itemsCost || 0) : 0;
                   const cashDi = khata.cashBack ?? (khata.fullCash ? Math.max(0, baqiVal - itemsCost) : 0);
                   const khareed = Math.max(0, baqiVal - cashDi - itemsCost);
                   return (
                   <div className="mt-2 grid grid-cols-2 gap-2">
+                    {baqiMode && <div className="col-span-2 flex flex-wrap items-center gap-1.5 text-xs"><span className="text-slate-600">Upar likha ({num(litres, 2)} L):</span>
+                      {([[false, "Parchi ka kul · کل پرچی"], [true, "Nozzle ka tel · نوزل"]] as const).map(([nz, l]) => (
+                        <button key={String(nz)} type="button" onClick={() => setKhata({ ...khata, topIsNozzle: nz })} className={`rounded-full px-3 py-1 font-semibold ring-1 ${!!khata.topIsNozzle === nz ? "bg-amber-600 text-white ring-amber-600" : "bg-white text-amber-900 ring-amber-300"}`}>{l}</button>))}</div>}
                     {khata.itemsOn && <p className="col-span-2 text-xs text-slate-600">Tel bhi diya hai to upar nozzle ka amount likhein; parchi ka jo hissa saman / cash me gaya wo neeche <b>Baqi litres</b> me. Sirf saman diya hai to upar khaali chhor kar poore parchi litres yahan likhein.</p>}
                     <label className="block"><span className="text-xs text-slate-600">{fullCashKhata ? "Parchi litres" : "Baqi litres"}</span>
                       <input className="input min-h-10" type="number" min={0} step="any" inputMode="decimal" value={khata.cashBackLitres ?? ""} placeholder="e.g. 70"
@@ -569,7 +582,7 @@ export default function Pos() {
                     <label className="block"><span className="text-xs text-emerald-700">Khareed (munafa · auto)</span>
                       <input className="input min-h-10 bg-emerald-50 font-semibold text-emerald-800" readOnly value={khareed ? pkr(khareed) : "Rs 0"} /></label>
                     <p className="col-span-2 text-xs text-slate-600">
-                      Parchi <b>{num(pumped + (khata.cashBackLitres || 0), 2)} L</b> = nozzle <b>{num(pumped, 2)} L</b> tel + {fullCashKhata ? "poora" : "baqi"} <b>{num(khata.cashBackLitres || 0, 2)} L</b>. Khata par poora bill ({pkr(Math.round(pumped * (rate || 0)) + baqiVal)}), {cashDi > 0 ? <>cash bag se <b>{pkr(cashDi)}</b>, </> : null}{itemsCost > 0 ? <>shop saman <b>{pkr(itemsCost)}</b> (stock par asar nahi), </> : null}Khareed munafa <b>{pkr(khareed)}</b>. CEO ko notification jayegi.
+                      Parchi <b>{num(fullCashKhata ? (khata.cashBackLitres || 0) : parchiL, 2)} L</b> = nozzle <b>{num(pumped, 2)} L</b> tel + {fullCashKhata ? "poora" : "baqi"} <b>{num(khata.cashBackLitres || 0, 2)} L</b>. Khata par poora bill ({pkr(Math.round(pumped * (rate || 0)) + baqiVal)}), {cashDi > 0 ? <>cash bag se <b>{pkr(cashDi)}</b>, </> : null}{itemsCost > 0 ? <>shop saman <b>{pkr(itemsCost)}</b> (stock par asar nahi), </> : null}Khareed munafa <b>{pkr(khareed)}</b>. CEO ko notification jayegi.
                     </p>
                   </div>
                   );
@@ -624,13 +637,14 @@ export default function Pos() {
               <div className="mb-2 grid grid-cols-1 gap-2 sm:mb-3 sm:grid-cols-[1fr_auto] sm:items-center">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm sm:text-lg">
                   <span className="rounded-lg px-2 py-0.5 font-bold text-white sm:px-3 sm:py-1" style={{ background: fuelOf(product).color }}>⛽ {fuelOf(product).en} · <Ur>{fuelOf(product).ur}</Ur></span>
-                  <span className="font-semibold tabular-nums">{num(litres, 2)} L × Rs {rate}</span>
+                  <span className="font-semibold tabular-nums">{num(baqiMode && baqiL > 0 ? parchiL : litres, 2)} L × Rs {rate}</span>
+                  {baqiMode && baqiL > 0 && <span className="text-xs text-amber-800 sm:text-sm">(nozzle {num(nozzleL, 2)} L + baqi cash {num(baqiL, 2)} L)</span>}
                   {pay && <span className="rounded-lg bg-slate-100 px-2 py-0.5 font-semibold sm:px-3 sm:py-1">{PAY.find((x) => x.key === pay)?.en} · <Ur>{PAY.find((x) => x.key === pay)?.ur}</Ur>{pay === "khata" && khata ? ` — ${khata.account.name}` : pay === "wallet" && walletAcct ? ` — ${walletAcct.name}` : cardBank && isBankPay(pay) ? ` — ${cardBank.name}` : ""}</span>}
                 </div>
                 <div className="flex items-center justify-between gap-3 rounded-xl bg-emerald-50 px-4 py-1.5 ring-1 ring-emerald-200 sm:block sm:py-2 sm:text-right">
                   <div className="text-sm text-emerald-800">{pay === "khata" && khata?.pending ? <>Pending — bill later · <Ur>بعد میں</Ur></> : pay === "khata" ? <>Add to khata · <Ur>کھاتے میں</Ur></> : <>Collect · <Ur>وصول کریں</Ur></>}</div>
                   {discount > 0 && <div className="text-xs font-medium text-amber-700 sm:text-sm">{pkr(amount)} − {pkr(discount)} {directDiscount > 0 ? "direct discount" : "discount"}</div>}
-                  <div className="text-2xl font-extrabold tabular-nums text-emerald-800 sm:text-3xl">{pkr(net)}</div>
+                  <div className="text-2xl font-extrabold tabular-nums text-emerald-800 sm:text-3xl">{pkr(net + (baqiMode && khata?.topIsNozzle ? Math.round(baqiL * (rate || 0)) : 0))}</div>
                 </div>
               </div>
             ) : <div className="mb-3 hidden text-center text-lg text-slate-500 sm:block">① fuel · ② amount · ③ payment — <Ur>تیل، رقم اور ادائیگی چنیں</Ur></div>}
