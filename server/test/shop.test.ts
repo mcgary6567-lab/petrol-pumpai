@@ -201,3 +201,31 @@ test("shop invoice: one supplier bill, many items — stock per line, one khata 
   await tallyBooks("after shop invoice with payment");
   assert.equal(ok(await call("admin", "GET", "/api/books/check"), "books").ok, true);
 });
+
+test("a stock count that only fixes a typing mistake stays out of the P&L; the CEO can mark an old one as a correction", async () => {
+  const st = (await call("admin", "GET", "/api/shop/items?station_id=1")).data;
+  const it = st.find((i: any) => i.stock > 2 && i.cost > 0);
+  const near1 = (a: number, b: number, m: string) => assert.ok(Math.abs(a - b) <= 1, `${m} ${a} ≈ ${b}`);
+  const lossOf = async () => {
+    const ov = ok(await call("admin", "GET", "/api/owner/overview"), "overview");
+    return (ov.month.expense_parts ?? []).filter((x: any) => /shop stock loss/i.test(x.category)).reduce((a: number, x: any) => a + x.amount, 0);
+  };
+  const l0 = await lossOf();
+  // a real loss: counted 1 fewer
+  ok(await call("manager", "POST", `/api/shop/items/${it.id}/adjust`, { counted: it.stock - 1, reason: "Damaged" }), "real loss");
+  const l1 = await lossOf();
+  near1(l1 - l0, it.cost, "one unit lost at cost");
+  // a correction: counted 1 fewer again, but marked as fixing a mistake → no new loss
+  ok(await call("manager", "POST", `/api/shop/items/${it.id}/adjust`, { counted: it.stock - 2, reason: "typo", correction: true }), "correction");
+  near1(await lossOf(), l1, "a correction is not a loss");
+  const adj = ok(await call("admin", "GET", "/api/shop/adjustments"), "adjustments");
+  const real = adj.rows.find((r: any) => r.note === "Damaged" && !r.correction);
+  assert.ok(real && adj.rows.some((r: any) => r.correction), "both counts listed");
+  // only the CEO may re-mark; once marked the loss goes away
+  assert.equal((await call("manager", "POST", `/api/shop/moves/${real.id}/correction`, { on: true })).status, 403);
+  ok(await call("admin", "POST", `/api/shop/moves/${real.id}/correction`, { on: true }), "mark");
+  near1(await lossOf(), l0, "marked as correction → out of the loss");
+  ok(await call("admin", "POST", `/api/shop/moves/${real.id}/correction`, { on: false }), "unmark");
+  near1(await lossOf(), l1, "back as a loss");
+  assert.equal(ok(await call("admin", "GET", "/api/books/check"), "books").ok, true);
+});

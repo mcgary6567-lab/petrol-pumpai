@@ -194,6 +194,7 @@ function ItemForm({ item, stationId, onClose, onDone }: { item?: any; stationId:
   const [f, setF] = useState({ name: item?.name ?? "", category: item?.category ?? "lubricant", barcode: item?.barcode ?? "", unit: item?.unit ?? "pc",
     cost: String(item?.cost ?? ""), price: String(item?.price ?? ""), reorder_level: String(item?.reorder_level ?? "5"), stock: item ? String(item.stock ?? 0) : "", active: item ? Boolean(item.active) : true });
   const { busy, run } = useAction();
+  const [fixTypo, setFixTypo] = useState(true); // stock changed on the edit form: usually fixing a wrong number, not a real loss
   const UNITS = ["pc", "ltr", "can", "bottle", "pack", "set", "kg", "pair"];
   const unitKnown = UNITS.includes(f.unit);
   return (
@@ -205,7 +206,7 @@ function ItemForm({ item, stationId, onClose, onDone }: { item?: any; stationId:
             const saved = await api(`/shop/items/${item.id}`, { method: "PATCH", body: { ...body, active: f.active } });
             // stock typed on the edit form = a count: the difference is logged as an adjustment
             const counted = Number(f.stock);
-            if (f.stock !== "" && Math.abs(counted - Number(item.stock ?? 0)) > 0.0001) await api(`/shop/items/${item.id}/adjust`, { body: { counted, reason: "Stock set on edit form" } });
+            if (f.stock !== "" && Math.abs(counted - Number(item.stock ?? 0)) > 0.0001) await api(`/shop/items/${item.id}/adjust`, { body: { counted, reason: fixTypo ? "Stock theek kiya (ghalat entry)" : "Stock set on edit form", correction: fixTypo } });
             return saved;
           }, "Saved")
           : await run(() => api("/shop/items", { body: { ...body, station_id: stationId, stock: Number(f.stock) || 0 } }), "Item added");
@@ -225,7 +226,9 @@ function ItemForm({ item, stationId, onClose, onDone }: { item?: any; stationId:
           <Field label="Sale price (Rs)"><input className="input" type="number" inputMode="decimal" min={1} step="any" required value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} /></Field>
           <Field label="Alert when stock ≤"><input className="input" type="number" inputMode="decimal" step="any" min={0} value={f.reorder_level} onChange={(e) => setF({ ...f, reorder_level: e.target.value })} /></Field>
           <Field label={item ? `Stock abhi (${item.unit ?? "pc"})` : "Opening stock"}><input className="input" type="number" inputMode="decimal" step="any" min={0} value={f.stock} onChange={(e) => setF({ ...f, stock: e.target.value })} placeholder="0" />
-            {item && <span className="text-[11px] text-slate-500">Badalne par farq adjustment me likha jayega; khareed ke liye "Stock in" behtar hai (cost aur supplier ke saath).</span>}</Field>
+            {item && <span className="text-[11px] text-slate-500">Badalne par farq adjustment me likha jayega; khareed ke liye "Stock in" behtar hai (cost aur supplier ke saath).</span>}
+            {item && f.stock !== "" && Math.abs(Number(f.stock) - Number(item.stock ?? 0)) > 0.0001 && <label className="mt-1 flex items-start gap-1.5 text-[11px]"><input type="checkbox" className="mt-0.5" checked={fixTypo} onChange={(e) => setFixTypo(e.target.checked)} />
+              <span>Ghalat number theek kar raha hoon — <b>nuqsan nahi</b> (khana khali karein agar maal sach mein kam / zyada nikla)</span></label>}</Field>
         </div>
         {item && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Show on the POS</label>}
         <div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>Save</button></div>
@@ -235,7 +238,7 @@ function ItemForm({ item, stationId, onClose, onDone }: { item?: any; stationId:
 }
 
 function StockForm({ kind, item, onClose, onDone }: { kind: "in" | "count"; item: any; onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ qty: "", cost: String(item.cost ?? ""), supplier: "", reason: "Stock count" });
+  const [f, setF] = useState({ qty: "", cost: String(item.cost ?? ""), supplier: "", reason: "Stock count", correction: false });
   const [photos, setPhotos] = useState<number[]>([]);
   // how the goods were paid: the ledger books the stock and the money side from this
   const [paidBy, setPaidBy] = useState<"cash" | "bank" | "supplier" | "none">("cash");
@@ -251,7 +254,7 @@ function StockForm({ kind, item, onClose, onDone }: { kind: "in" | "count"; item
         e.preventDefault();
         const r = kind === "in" ? await run(() => api(`/shop/items/${item.id}/stock-in`, { body: { qty: Number(f.qty), cost: Number(f.cost) || 0, supplier: f.supplier || null, photo_ids: photos,
             paid_by: paidBy, method: paidBy === "bank" ? method : null, account_id: paidBy === "bank" ? account : null, supplier_id: paidBy === "supplier" ? Number(supplierId) || null : null } }), "Stock added")
-          : await run(() => api(`/shop/items/${item.id}/adjust`, { body: { counted: Number(f.qty), reason: f.reason } }), (x: any) => x.difference ? `Difference ${x.difference} ${item.unit} recorded` : "Matches the book");
+          : await run(() => api(`/shop/items/${item.id}/adjust`, { body: { counted: Number(f.qty), reason: f.reason, correction: f.correction } }), (x: any) => x.difference ? `Difference ${x.difference} ${item.unit} recorded` : "Matches the book");
         if (r) onDone();
       }}>
         <p className="text-sm text-slate-600">Book stock: <b>{num(item.stock)} {item.unit}</b></p>
@@ -275,7 +278,9 @@ function StockForm({ kind, item, onClose, onDone }: { kind: "in" | "count"; item
             <p className="mt-1 text-[11px] text-slate-500">{paidBy === "none" ? "Sirf stock barhega — paisa kahin aur (expense) likha ja chuka hai ya opening stock hai." : paidBy === "supplier" ? "Supplier ka payable barhega; cash/bank nahi hilega." : "Cash book / bank se nikal kar shop stock me jama hoga — kharcha nahi, maal hai; bikne par cost lagegi."}</p>
           </div>
           <div className="sm:col-span-2"><ProofPhotos value={photos} onChange={setPhotos} hint="supplier bill / delivery slip" /></div>
-        </div> : <Field label="Reason"><select className="input" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })}>{["Stock count", "Damaged", "Expired", "Used in service", "Other"].map((x) => <option key={x}>{x}</option>)}</select></Field>}
+        </div> : <><Field label="Reason"><select className="input" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })}>{["Stock count", "Damaged", "Expired", "Used in service", "Other"].map((x) => <option key={x}>{x}</option>)}</select></Field>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={f.correction} onChange={(e) => setF({ ...f, correction: e.target.checked })} />
+            <span>Yeh <b>ghalat entry ki durusti</b> hai (pehle stock ghalat likha tha) — <span className="text-slate-500">farq nuqsan / munafa mein nahi ginega</span></span></label></>}
         <div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>Save</button></div>
       </form>
     </Modal>

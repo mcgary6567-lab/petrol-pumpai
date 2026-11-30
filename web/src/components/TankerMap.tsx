@@ -55,6 +55,26 @@ export default function TankerMap({ trips, route, sel, onSel, className = "h-[36
     }
     if (picked) L.circle([picked.lat, picked.lng], { radius: picked.radius_m ?? 300, color: "#e11d48", weight: 2, dashArray: "4 4", fillOpacity: 0.1 }).addTo(g);
     const all: [number, number][] = [];
+    // each trip's plan: start → its drops → destination, as a dashed line, so a new trip shows where it is going
+    // even before it moves (a straight line between the points — the actual road shows once the tanker drives it)
+    const byId = new Map(places.map((p) => [p.id, p]));
+    for (const r of trips) {
+      if (r.status === "arrived" || r.status === "cancelled") continue;
+      const from = r.from_place_id ? byId.get(r.from_place_id) : null;
+      const toPl = r.to_place_id ? byId.get(r.to_place_id) : null;
+      const to = toPl ? [toPl.lat, toPl.lng] : r.to_lat != null ? [r.to_lat, r.to_lng] : null;
+      const plan = [from ? [from.lat, from.lng] : null, ...(r.drops ?? []).filter((d: any) => d.lat != null).map((d: any) => [d.lat, d.lng]), to]
+        .filter(Boolean) as [number, number][];
+      if (plan.length < 2) continue;
+      const s = STATE[r.state] ?? STATE.planned;
+      const on = sel === r.id;
+      L.polyline(plan, { color: on ? "#7c3aed" : s.dot, weight: on ? 3 : 2.5, opacity: on ? 0.75 : 0.6, dashArray: "8 7" })
+        .bindTooltip(`${esc(r.tanker_no)}: ${esc(from?.name ?? r.from_place ?? "Shuru")} → ${esc(toPl?.name ?? r.to_place ?? "Manzil")} (seedhi line, asal rasta nahi)`).on("click", () => onSel?.(r.id)).addTo(g);
+      L.circleMarker(plan[0], { radius: 5, color: "#059669", fillColor: "#fff", fillOpacity: 1, weight: 2.5 }).bindTooltip(`Shuru · ${esc(from?.name ?? r.from_place ?? "")}`).addTo(g);
+      L.marker(plan[plan.length - 1], { icon: L.divIcon({ className: "", iconSize: [1, 1], iconAnchor: [0, 0], html: '<div style="transform:translate(-30%,-95%);font-size:20px;line-height:1">🏁</div>' }) })
+        .bindTooltip(`Manzil · ${esc(toPl?.name ?? r.to_place ?? "")}`).addTo(g);
+      all.push(...plan);
+    }
     for (const r of trips) if (r.last_lat != null && !(sel && r.id === sel && cursor != null)) {
       const s = STATE[r.state] ?? STATE.planned;
       L.marker([r.last_lat, r.last_lng], { icon: pin(s.dot, r.tanker_no) }).on("click", () => onSel?.(r.id)).addTo(g);

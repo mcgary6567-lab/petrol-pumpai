@@ -191,3 +191,16 @@ async function salaryProof() {
   const r = await call("manager", "POST", "/api/ai/read-photo", { kind: "proof", image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" });
   return [r.data.photo_id as number];
 }
+
+test("attendance kiosk: only the CEO may check someone in / out without a selfie; it is saved as manual with his name", async () => {
+  const kiosk = ok(await call("admin", "GET", "/api/attendance/kiosk"), "kiosk");
+  const p = kiosk.find((u: any) => !u.checked_in);
+  assert.ok(p, "someone not checked in");
+  assert.equal((await call("manager", "POST", "/api/attendance/kiosk/manual", { user_id: p.id, kind: "in" })).status, 403, "manager still needs the selfie");
+  const a = ok(await call("admin", "POST", "/api/attendance/kiosk/manual", { user_id: p.id, kind: "in", note: "camera kharab" }), "manual in");
+  assert.equal(a.source, "manual"); assert.equal(a.note, "camera kharab"); assert.ok(a.marked_by);
+  assert.equal(ok(await call("admin", "GET", "/api/attendance/kiosk"), "k2").find((u: any) => u.id === p.id).checked_in, true);
+  const out = ok(await call("admin", "POST", "/api/attendance/kiosk/manual", { user_id: p.id, kind: "out" }), "manual out");
+  assert.ok(out.check_out);
+  assert.equal((await call("admin", "POST", "/api/attendance/kiosk/manual", { user_id: 1, kind: "in" })).status, 400, "not for the CEO / manager themselves");
+});

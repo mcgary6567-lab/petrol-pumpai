@@ -660,6 +660,7 @@ export function migrate() {
     id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, supplier_id INTEGER NOT NULL, ref TEXT, total REAL NOT NULL DEFAULT 0,
     note TEXT, txn_date TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL)`);
   db.exec("CREATE INDEX IF NOT EXISTS idx_shop_inv_sup ON shop_invoices(supplier_id)");
+  addColumn("shop_moves", "correction", "INTEGER DEFAULT 0"); // a count that only fixes a typing mistake: booked against go-live equity, not as loss / gain
   addColumn("shop_moves", "invoice_id", "INTEGER"); // which shop_invoices row this purchase line belongs to (NULL for single stock-in)
   // search paths the global search / list filters hit on a big pump
   for (const ix of [

@@ -274,6 +274,27 @@ compliance.post("/attendance/kiosk/check-out", requireAny("staff.manage", "sales
   return r;
 }));
 
+/* The owner (CEO) can mark a person's check-in / check-out without a selfie — e.g. from the office, on a phone
+ * call, or when the camera does not work. Recorded as "manual" with who did it and why; everyone else still needs the selfie. */
+compliance.post("/attendance/kiosk/manual", requirePerm("staff.manage"), h((req) => {
+  const b = parse(z.object({ user_id: z.number().int(), kind: z.enum(["in", "out"]), note: z.string().trim().max(200).optional().nullable() }), req.body);
+  const t = tid(req);
+  if (req.user!.role !== "admin") throw new AppError(403, "Bina selfie haaziri sirf CEO / admin laga sakta hai · صرف ایڈمن");
+  const u = kioskTarget(t, b.user_id);
+  const note = b.note?.trim() || "CEO ne bina selfie lagayi";
+  if (b.kind === "in") {
+    const before = get("SELECT id FROM attendance WHERE user_id=? AND day=?", u.id, pkDate());
+    const a = checkIn(t, u, { station_id: u.station_id, source: "manual" });
+    if (!before) run("UPDATE attendance SET marked_by=?, note=? WHERE id=?", req.user!.name, note, a.id);
+    audit(t, req.user!, "attendance.manual_in", `user:${u.id}`, { name: u.name, note });
+    return get("SELECT * FROM attendance WHERE id=?", a.id);
+  }
+  const r = checkOut(u.id);
+  if (!r) throw new AppError(400, `${u.name} ne abhi check-in nahi kiya`);
+  audit(t, req.user!, "attendance.manual_out", `user:${u.id}`, { name: u.name, note });
+  return r;
+}));
+
 /* ===== Self check-in by QR + 4-digit code (non-login workers, no app sign-in) =====
  * One QR per pump, printed and put up in the office. A worker scans it, types their own 4-digit code,
  * takes a live selfie and their phone's location is captured — the same safeguards as the kiosk, minus

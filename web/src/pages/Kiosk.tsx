@@ -4,6 +4,7 @@ import { Camera, CheckCircle2, LogIn, LogOut, QrCode, Printer, RefreshCw } from 
 import { api, useApi } from "../lib/api";
 import { PageHeader, Loading, Empty, useToast, useAction } from "../components/ui";
 import { LiveSelfie } from "../components/LiveSelfie";
+import { useAuth } from "../App";
 
 const Ur = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => <span lang="ur" dir="rtl" className={`font-urdu ${className}`}>{children}</span>;
 const ROLE: Record<string, string> = { salesman: "Salesman", manager: "Manager", wholesale: "Wholesale", cashier: "Cashier", staff: "Staff" };
@@ -18,6 +19,15 @@ export default function Kiosk() {
   const { data, reload } = useApi<any[]>("/attendance/kiosk", 30_000);
   const [act, setAct] = useState<null | { user: any; kind: "in" | "out" }>(null);
   const toast = useToast();
+  const { user } = useAuth();
+  const ceo = user?.role === "admin";
+  const { busy, run } = useAction();
+  // CEO only: check-in / out without a selfie (office, phone call, camera not working) — saved as "manual" with the reason
+  const noSelfie = async (u: any, kind: "in" | "out") => {
+    const note = window.prompt(`${u.name} — ${kind === "in" ? "check in" : "check out"} bina selfie.\nWajah (khaali chhor sakte hain):`, "");
+    if (note === null) return;
+    if (await run(() => api("/attendance/kiosk/manual", { body: { user_id: u.id, kind, note: note.trim() || null } }), kind === "in" ? `${u.name} ki haaziri lag gayi · حاضری` : `${u.name} check-out ho gaya · چھٹی`)) reload();
+  };
   const mark = async (p: { photo_id: number; lat: number; lng: number; accuracy: number }) => {
     if (!act) return;
     // throws on failure so the camera stays open with the message
@@ -51,12 +61,13 @@ export default function Kiosk() {
                 ) : (
                   <div className="flex items-center justify-center gap-1 rounded-xl bg-slate-50 py-3 text-sm text-slate-500"><CheckCircle2 size={16} /> Poora din darj</div>
                 )}
+                {ceo && !u.checked_out && <button type="button" disabled={busy} className="mt-1.5 w-full text-center text-xs font-medium text-slate-500 underline hover:text-slate-700" onClick={() => noSelfie(u, u.checked_in ? "out" : "in")}>Bina selfie {u.checked_in ? "check out" : "check in"} (CEO)</button>}
               </div>
             </div>
           ))}
         </div>
       )}
-      <p className="text-xs text-slate-500"><Camera size={13} className="mr-1 inline" /> Har check-in aur check-out par us bande ki live selfie aur location record hoti hai — baad me Staff → Attendance par dekh sakte hain.</p>
+      <p className="text-xs text-slate-500"><Camera size={13} className="mr-1 inline" /> Har check-in aur check-out par us bande ki live selfie aur location record hoti hai — baad me Staff → Attendance par dekh sakte hain.{ceo ? " CEO \"Bina selfie\" se bhi laga sakta hai — wahan \"manual\" aur aap ka naam likha jata hai." : ""}</p>
       <LiveSelfie open={!!act} title={act ? `${act.user.name} — ${act.kind === "in" ? "check in" : "check out"} · selfie + location` : ""} onClose={() => setAct(null)} onDone={mark} />
     </div>
   );

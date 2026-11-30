@@ -5,9 +5,9 @@
  */
 import { Router } from "express";
 import { z } from "zod";
-import { all, get, run, tx, now, pkDayStart, pkStart, pkEnd } from "../db.js";
+import { all, get, run, tx, now, pkDate, pkDayStart, pkStart, pkEnd } from "../db.js";
 import { linkPhotos, proofPhotos, proofCol } from "./capture.js";
-import { h, parse, tid, requirePerm, scopedStation, can } from "../auth.js";
+import { h, parse, tid, requirePerm, requireAny, scopedStation, can } from "../auth.js";
 import { AppError, round2, pkr, createAlert, audit, UNDO_SECONDS, adjustClosedShiftCash, saleCash } from "../services.js";
 import { assertLookup, moneyMethods } from "./lookups.js";
 import { otherMoney, bankAccountFor, accountIdField } from "./banks.js";
@@ -146,13 +146,38 @@ shop.post("/shop/invoice", requirePerm("stock.manage"), h(async (req) => {
 /** Stock count / damage / expiry: set the real quantity; the difference is logged. */
 shop.post("/shop/items/:id/adjust", requirePerm("stock.manage"), h((req) => {
   const i = ownItem(tid(req), Number(req.params.id));
-  const b = parse(z.object({ counted: z.number().min(0), reason: z.string().min(2).max(120) }), req.body);
+  const b = parse(z.object({ counted: z.number().min(0), reason: z.string().min(2).max(120), correction: z.boolean().optional() }), req.body);
   const diff = round2(b.counted - i.stock);
   tx(() => {
     run("UPDATE shop_items SET stock=? WHERE id=?", b.counted, i.id);
-    run("INSERT INTO shop_moves (item_id,type,qty,cost,note,created_by,created_at) VALUES (?,?,?,?,?,?,?)", i.id, "adjust", diff, i.cost, b.reason, req.user!.name, now());
+    run("INSERT INTO shop_moves (item_id,type,qty,cost,note,created_by,created_at,correction) VALUES (?,?,?,?,?,?,?,?)", i.id, "adjust", diff, i.cost, b.reason, req.user!.name, now(), b.correction ? 1 : 0);
   });
   return { ...get("SELECT * FROM shop_items WHERE id=?", i.id)!, difference: diff };
+}));
+
+/** Stock counts of a month with their value — what the dashboard's "Shop stock loss" is made of. */
+shop.get("/shop/adjustments", requireAny("stock.manage", "reports.view"), h((req) => {
+  const t = tid(req);
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month ?? "")) ? String(req.query.month) : pkDate().slice(0, 7);
+  const from = new Date(`${month}-01T00:00:00+05:00`), to = new Date(from); to.setUTCMonth(to.getUTCMonth() + 1);
+  const rows = all(`SELECT m.id, m.qty, m.cost, m.note, m.created_by, m.created_at, COALESCE(m.correction,0) correction, i.name, i.unit, s.name station
+      FROM shop_moves m JOIN shop_items i ON i.id=m.item_id LEFT JOIN stations s ON s.id=i.station_id
+      WHERE i.tenant_id=? AND m.type='adjust' AND m.created_at >= ? AND m.created_at < ? ORDER BY ABS(m.qty * COALESCE(m.cost,0)) DESC, m.id DESC`, t, from.toISOString(), to.toISOString())
+    .map((r) => ({ ...r, value: round2(r.qty * (r.cost ?? 0)), correction: !!r.correction }));
+  const sum = (f: (r: any) => boolean) => round2(rows.filter(f).reduce((a, r) => a + r.value, 0));
+  return { month, rows, loss: -sum((r) => !r.correction && r.value < 0), gain: sum((r) => !r.correction && r.value > 0), corrections: sum((r) => r.correction) };
+}));
+
+/** Owner only: mark a stock count as a typing-mistake correction (or back) — it then stays out of the profit & loss. */
+shop.post("/shop/moves/:id/correction", requirePerm("stock.manage"), h((req) => {
+  const t = tid(req);
+  if (req.user!.role !== "admin") throw new AppError(403, "Sirf CEO / admin yeh badal sakta hai");
+  const b = parse(z.object({ on: z.boolean() }), req.body);
+  const m = get("SELECT m.*, i.name FROM shop_moves m JOIN shop_items i ON i.id=m.item_id WHERE m.id=? AND i.tenant_id=? AND m.type='adjust'", Number(req.params.id), t);
+  if (!m) throw new AppError(404, "Stock count nahi mila");
+  run("UPDATE shop_moves SET correction=? WHERE id=?", b.on ? 1 : 0, m.id);
+  audit(t, req.user!, b.on ? "shop.adjust_correction" : "shop.adjust_loss", `shopmove:${m.id}`, { item: m.name, qty: m.qty, cost: m.cost });
+  return { id: m.id, correction: b.on };
 }));
 
 shop.get("/shop/items/:id/moves", requirePerm("stock.manage"), h((req) => {

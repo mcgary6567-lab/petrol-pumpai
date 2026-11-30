@@ -163,7 +163,11 @@ function journalNow(t: number, fromDay: string, toDay: string, showPrivate = tru
     if (r.c) add(r.d, "Journal", `Cost of shop goods sold ${r.d}`, [dr("Cost of shop sales", r.c), cr("Shop stock", r.c)]);
   for (const r of all(`SELECT m.*, i.name FROM shop_moves m JOIN shop_items i ON i.id=m.item_id WHERE i.tenant_id=? AND m.type='adjust' AND m.created_at >= ? AND m.created_at < ?`, ...P)) {
     const v = round2(Math.abs(r.qty * (r.cost ?? 0)));
-    if (v) add(day(r.created_at), "Journal", `Shop stock ${r.qty < 0 ? "loss" : "gain"} — ${r.name} ${r.qty > 0 ? "+" : ""}${r.qty}${r.note ? ` (${r.note})` : ""}`,
+    // a count marked "correction" only fixes a typing mistake (wrong opening / edit-form stock): not a loss or gain, so it
+    // goes against the go-live equity like the opening stock it corrects, never into the P&L
+    if (v && r.correction) add(day(r.created_at), "Opening", `Shop stock correction — ${r.name} ${r.qty > 0 ? "+" : ""}${r.qty}${r.note ? ` (${r.note})` : ""}`,
+      r.qty < 0 ? [dr(OPENING_EQ, v), cr("Shop stock", v)] : [dr("Shop stock", v), cr(OPENING_EQ, v)]);
+    else if (v) add(day(r.created_at), "Journal", `Shop stock ${r.qty < 0 ? "loss" : "gain"} — ${r.name} ${r.qty > 0 ? "+" : ""}${r.qty}${r.note ? ` (${r.note})` : ""}`,
       r.qty < 0 ? [dr("Expense: Shop stock loss", v), cr("Shop stock", v)] : [dr("Shop stock", v), cr("Other income", v)]);
   }
   // withholding tax deducted from a payee outside the supplier flow (rent, contractor): the deducted part is still a cost

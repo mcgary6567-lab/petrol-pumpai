@@ -8,6 +8,7 @@ import { BankLogo } from "./BankParts";
 import { ModuleFeeds } from "./DayFeed";
 import { num, pkr, pkrShort } from "../lib/format";
 import { useAuth } from "../App";
+import { ShopStockLoss } from "./ShopStockLoss";
 
 const Row = ({ label, ur, v, to, tone = "", note }: { label: string; ur: string; v: number; to?: string; tone?: string; note?: string }) => {
   const body = (
@@ -22,8 +23,9 @@ const Row = ({ label, ur, v, to, tone = "", note }: { label: string; ur: string;
 /** The owner's first look: where the money is, who owes what, today across every module, and this month's profit. */
 export function OwnerOverview() {
   const { can } = useAuth();
-  const { data } = useApi<any>("/owner/overview", 300_000);
+  const { data, reload } = useApi<any>("/owner/overview", 300_000);
   const nav = useNavigate();
+  const [shopLoss, setShopLoss] = useState(false);
   const { modules } = useAuth();
   if (!data) return <div className="card"><Loading /></div>;
   const m = data.money, o = data.owed_to_us, w = data.we_owe, t = data.today, mo = data.month;
@@ -117,7 +119,7 @@ export function OwnerOverview() {
               <span className="font-semibold tabular-nums text-rose-700">{pkr(mo.expenses)}</span>
             </summary>
             <ul className="mb-1 space-y-0.5 rounded-lg bg-slate-50 px-3 py-2 text-xs">{mo.expense_parts.map((x: any) => (
-              <li key={x.category} className="flex justify-between gap-2"><span className="text-slate-600">{x.category}{/investor/i.test(x.category) ? " (investor ka munafa)" : ""}</span><span className="tabular-nums">{pkr(x.amount)}</span></li>))}
+              <li key={x.category} className="flex justify-between gap-2"><span className="text-slate-600">{x.category}{/investor/i.test(x.category) ? " (investor ka munafa)" : ""}{/shop stock loss/i.test(x.category) && <button type="button" className="ml-1 text-brand-700 underline" onClick={() => setShopLoss(true)}>kyun?</button>}</span><span className="tabular-nums">{pkr(x.amount)}</span></li>))}
               <li className="pt-1 text-[11px] text-slate-500">Expenses page sirf kharche ki entries dikhata hai; yahan khate ke saare kharche hain. <Link to="/expenses" className="text-brand-700 underline">Expenses →</Link></li>
             </ul>
           </details> : <Row label="− Expenses" ur="خرچے" v={mo.expenses} to="/expenses" tone="text-rose-700" />}
@@ -130,6 +132,7 @@ export function OwnerOverview() {
         </div>
       </div>
 
+      {shopLoss && <ShopStockLoss onClose={() => setShopLoss(false)} onChanged={reload} />}
       {data.investors && <InvestorsCard s={data.investors} />}
 
       {/* each module's own live feed — POS / cashier / wholesale — pulled up right here on the CEO dashboard */}
