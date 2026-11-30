@@ -155,7 +155,7 @@ test("attendance: CEO marks a forgotten past day present for a munshi / cashier 
   db.run("UPDATE users SET salary=30000, created_at=? WHERE id=?", new Date(Date.now() - 40 * 86_400_000).toISOString(), cashier.id);
   db.run("DELETE FROM attendance WHERE user_id=?", cashier.id);
   // no duty time: not tracked, cannot be marked
-  db.run("UPDATE users SET duty_start=NULL WHERE id=?", cashier.id);
+  db.run("UPDATE users SET duty_start=NULL, weekly_off=NULL WHERE id=?", cashier.id); // no weekly off: the test must pass on any day of the week
   const yest = new Date(Date.parse(`${db.pkDate()}T12:00:00+05:00`) - 86_400_000).toISOString().slice(0, 10);
   assert.equal((await call("admin", "POST", "/api/attendance/mark", { user_id: cashier.id, day: yest })).status, 404);
   // with a duty time the munshi's unmarked days are cut — so he is listed and can be marked

@@ -136,6 +136,7 @@
   .card .ico{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--brand) 12%,var(--surface));color:var(--brand);font-size:20px;flex:none}
   .card h4{font-family:var(--display);font-size:1.03rem;margin:0 0 4px}
   .card p{color:var(--muted);font-size:.92rem}
+  .nw{display:inline-block;vertical-align:middle;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--accent);color:#3a2a00;font-family:var(--display);font-size:.68rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
   /* ---------- AI band ---------- */
   .ai{background:linear-gradient(160deg,#0a3b2b,var(--brand-ink));color:#eafaf2}
   .ai .wrap{display:grid;grid-template-columns:1fr;gap:40px;align-items:center}
@@ -261,6 +262,30 @@
   .s-lbl{display:flex;align-items:center;gap:6px;font-size:.54rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
   .live{width:7px;height:7px;border-radius:50%;background:#25d366;box-shadow:0 0 0 3px rgba(37,211,102,.25);flex:none;animation:ppulse 1.8s ease-in-out infinite}
   @keyframes ppulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+  /* ===== Spotlight: POS + Wholesale, big ===== */
+  .spot{display:grid;grid-template-columns:1fr;gap:28px}
+  .spotcard{background:var(--surface);border:1px solid var(--line);border-radius:22px;overflow:hidden;box-shadow:var(--shadow);display:flex;flex-direction:column}
+  .spotcard .top{padding:22px 22px 10px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+  .spotcard .top .gi{width:46px;height:46px;border-radius:14px;background:var(--brand);color:#fff;display:grid;place-items:center;font-size:22px;flex:none}
+  .spotcard h3{font-size:clamp(1.35rem,3.2vw,1.9rem);font-weight:800;letter-spacing:-.01em;margin:0}
+  .spotcard .ur{font-family:var(--urdu);color:var(--muted);font-size:1rem}
+  .spotcard .pill{margin-left:auto;background:var(--accent);color:#3a2a00;font-family:var(--display);font-weight:800;font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;padding:4px 11px;border-radius:999px}
+  .spotcard .big-shot{margin:0 16px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#0d1a15;aspect-ratio:16/10}
+  .spotcard .big-shot img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block;cursor:zoom-in}
+  .spotcard ul{list-style:none;margin:0;padding:16px 22px 22px;display:grid;grid-template-columns:1fr;gap:9px}
+  .spotcard li{display:flex;gap:10px;align-items:flex-start;font-size:.98rem}
+  .spotcard li .ic{color:var(--good);flex:none;margin-top:3px}
+  .spotcard .ctas{padding:0 22px 22px;display:flex;flex-wrap:wrap;gap:10px}
+  .spotcard .btn{padding:11px 18px;font-size:.95rem}
+  .spotcard .pbody{display:grid;grid-template-columns:1fr;gap:14px;align-items:center;padding:4px 16px 0}
+  .spotcard .phone{width:min(240px,72vw);aspect-ratio:9/18.4;background:#0d1a15;border-radius:30px;padding:9px;border:1px solid var(--line);margin:0 auto;box-shadow:0 22px 50px rgba(6,78,59,.28);position:relative}
+  .spotcard .phone::before{content:"";position:absolute;top:9px;left:50%;transform:translateX(-50%);width:36%;height:16px;background:#0d1a15;border-radius:0 0 12px 12px;z-index:1}
+  .spotcard .phone img{width:100%;height:100%;object-fit:cover;object-position:top center;border-radius:22px;display:block;cursor:zoom-in}
+  .spotcard .pbody ul{padding:0;grid-template-columns:1fr}
+  @media (min-width:760px){.spotcard .pbody{grid-template-columns:240px 1fr;gap:22px}.spotcard .pbody ul{grid-template-columns:1fr}}
+  @media (min-width:760px){.spotcard ul{grid-template-columns:1fr 1fr}}
+  @media (min-width:980px){.spot{grid-template-columns:1fr 1fr}}
   @media (prefers-reduced-motion:reduce){.live{animation:none}}
   .scrn .top .rt{display:inline-flex;align-items:center;gap:5px}
   .scrn .top .rt .live{box-shadow:none}
@@ -330,6 +355,7 @@
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 0 0 .5-9 6 6 0 0 0-11.6-1.5A4 4 0 0 0 6.5 19z"/><path d="M9 13l2 2 4-4"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
   <symbol id="i-coins" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></symbol>
   <symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="13" height="10" rx="1"/><path d="M14 9h4l3 3v4h-7z"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
   <symbol id="i-container" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="1"/><line x1="7" y1="7" x2="7" y2="19"/><line x1="12" y1="7" x2="12" y2="19"/><line x1="17" y1="7" x2="17" y2="19"/></symbol>
   <symbol id="i-bank" viewBox="0 0 24 24"><path d="M3 10l9-6 9 6"/><line x1="4" y1="10" x2="4" y2="20"/><line x1="20" y1="10" x2="20" y2="20"/><line x1="8" y1="10" x2="8" y2="20"/><line x1="12" y1="10" x2="12" y2="20"/><line x1="16" y1="10" x2="16" y2="20"/><line x1="2" y1="20" x2="22" y2="20"/></symbol>
@@ -412,6 +438,89 @@
   </div>
 </section>
 
+<!-- ===== SPOTLIGHT: POS + WHOLESALE ===== -->
+<section class="band" id="spotlight" style="padding-top:56px">
+  <div class="wrap">
+    <div class="shead">
+      <div class="kick">Do sab se bade module</div>
+      <h2>Sale / POS aur Wholesale — poore pump ki reerh ki haddi</h2>
+      <p>Pump ki rozana bikri aur thok supply, dono asli screens ke saath. Tap karke bari tasveer dekhein.</p>
+    </div>
+    <div class="spot">
+      <div class="spotcard">
+        <div class="top"><span class="gi"><svg class="ic" aria-hidden="true"><use href="#i-pump"/></svg></span><div><h3>Sale / POS</h3><div class="ur">سیل · پی او ایس</div></div><span class="pill">Rozana</span></div>
+        <div class="pbody">
+          <div class="phone"><img class="shot" src="shots/pos-phone.jpg" alt="Sale / POS phone par — rate, Speak the sale, fuel chunein, kitna, payment" loading="lazy"></div>
+          <ul>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Ek tap: fuel → raqam → cash / card / khata. Parchi aur WhatsApp receipt foran.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span><b>Bol ke sale</b> (Roman Urdu) aur meter ki photo se reading — AI khud entry banata hai.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Cash in bag live: har sale ke baad salesman aur malik dono ko pata ke bag me kitna hona chahiye.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Khata parchi, baqi-cash, pending card, discount, shop items — sab isi screen par.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Net chala jaye to bhi chalta hai; wapas aane par khud sync.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Shift close ek click: meter, cash, udhaar sab milaye, farq ho to foran dikhaye.</span></li>
+        </ul>
+        </div>
+        <div class="ctas"><a class="btn btn-primary" href="SIGNUP_URL">30 din muft try karein</a><a class="btn btn-wa" href="WHATSAPP_URL"><svg class="ic" aria-hidden="true"><use href="#i-wa"/></svg> Demo maangein</a></div>
+      </div>
+      <div class="spotcard">
+        <div class="top"><span class="gi"><svg class="ic" aria-hidden="true"><use href="#i-container"/></svg></span><div><h3>Wholesale dashboard</h3><div class="ur">ہول سیل ڈیش بورڈ</div></div><span class="pill">Add-on module</span></div>
+        <div class="big-shot"><img class="shot" src="shots/wholesale-dash.jpg" alt="Wholesale dashboard — asli screen: receivable, overdue, supplied, margin, recent entries" loading="lazy"></div>
+        <ul>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Ek nazar me: kul wasooli baqi, 30 din se purana, is mahine supply, collection aur <b>gross margin</b>.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Supply voucher (WS-123) ek number par kai fuel lines + kiraya; client ko poora bill WhatsApp par.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Tanker trips, depot bypass (depot se seedha client ko) aur baqi stock lot-wise gaari number ke saath.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Party ledger bank-statement jaisa: Dr / Cr, running balance, aging, unpaid bills FIFO.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Order → supply → wasooli board; recovery call-list aur WhatsApp yaad-dahani khud.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Ghalat voucher? Poora trip ya bypass ek click me mansookh — har khata khud wapas.</span></li>
+        </ul>
+        <div class="ctas"><a class="btn btn-primary" href="SIGNUP_URL">Wholesale module on karwayein</a><a class="btn btn-wa" href="WHATSAPP_URL"><svg class="ic" aria-hidden="true"><use href="#i-wa"/></svg> WhatsApp par poochein</a></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== SPOTLIGHT: PARCHI + TANKER ===== -->
+<section class="band" id="parchi-tanker">
+  <div class="wrap">
+    <div class="shead">
+      <div class="kick">Naye module · 2026</div>
+      <h2>Parchi Billing aur Tanker Tracking</h2>
+      <p>Khata parchiyon ka poora hisaab, aur har tanker ki live location, loss aur kharcha — dono asli screens ke saath.</p>
+    </div>
+    <div class="spot">
+      <div class="spotcard">
+        <div class="top"><span class="gi"><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg></span><div><h3>Parchi Billing</h3><div class="ur">پرچی بلنگ</div></div><span class="pill">Naya</span></div>
+        <div class="pbody">
+          <div class="phone"><img class="shot" src="shots/parchi-phone.jpg" alt="Parchi Billing phone par — customer chunein, slip no, litre, gaari, Save" loading="lazy"></div>
+          <ul>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Kai parchiyan ek saath: slip no. → Enter → litre → Enter. Rate, raqam aur limit khud.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Parchiyon ki <b>photo, awaaz ya Excel</b> se entry — AI khud line banata hai.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span><b>Parchi Book</b>: Paid / thori baqi / Unpaid, tareekh, gaari aur tag se dhoondein.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Customer ki apni list se <b>Milan</b> — kaunsi parchi missing ya farq wali, foran pata.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Gaari-wise statement aur bill: Print, PDF ya seedha WhatsApp par.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Payment lein to wohi parchiyan Paid — khata hamesha barabar.</span></li>
+        </ul>
+        </div>
+        <div class="ctas"><a class="btn btn-primary" href="SIGNUP_URL">30 din muft try karein</a><a class="btn btn-wa" href="WHATSAPP_URL"><svg class="ic" aria-hidden="true"><use href="#i-wa"/></svg> Demo maangein</a></div>
+      </div>
+      <div class="spotcard">
+        <div class="top"><span class="gi"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg></span><div><h3>Tanker Tracking</h3><div class="ur">ٹینکر ٹریکنگ</div></div><span class="pill">Add-on module</span></div>
+        <div class="big-shot"><img class="shot" src="shots/tanker-dash.jpg" alt="Tanker tracking — asli screen: live naqsha, raste mein, ruke hue, kaghaz aur service yaad-dahani" loading="lazy"></div>
+        <ul>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Har tanker <b>live naqshe</b> par (satellite view bhi) — ETA, rukna, signal band sab nazar mein.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Driver ke phone ka link, Traccar app ya <b>GPS device</b> — jo aap chahein.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Seal no. + challan photo + loaded litre → pohanch par <b>loss Rupay mein</b>.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Raasta badla, der hui ya anjaani jagah ruka? Foran alert.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Driver ke kharche manzoori ke saath; har trip ka <b>kharcha aur munafa</b>.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Kai jagah drop, client ke liye live link, aksar wale route par ek-click trip.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Kaghaz / service yaad-dahani, shaky jagahen, aur shaam ko WhatsApp par summary.</span></li>
+        </ul>
+        <div class="ctas"><a class="btn btn-primary" href="SIGNUP_URL">Tanker module on karwayein</a><a class="btn btn-wa" href="WHATSAPP_URL"><svg class="ic" aria-hidden="true"><use href="#i-wa"/></svg> WhatsApp par poochein</a></div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== BIG FOUR ===== -->
 <section class="band">
   <div class="wrap">
@@ -476,6 +585,48 @@
     </div>
 
     <div class="fgroup">
+      <h3><span class="gi"><svg class="ic" aria-hidden="true"><use href="#i-spark"/></svg></span> Naye features — 2026</h3>
+      <div class="feat">
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg></div><div><h4>Trip / voucher mansookh <span class="nw">Naya</span></h4><p>Ghalat trip ya bypass voucher ek click mein poora reverse — tank, khata, cash, stock sab wapas. Pehle plan dikhaye, rukawat ho to roke.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-container"/></svg></div><div><h4>Depot bypass <span class="nw">Naya</span></h4><p>Depot se seedha client ko tel: har voucher ka munafa usi bill ke rate se, baqi stock lot-wise gaari number ke saath.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-coins"/></svg></div><div><h4>Client / Supplier → Investor <span class="nw">Naya</span></h4><p>Supplier ka payable ya client ka advance ek click mein pump ke saath investment ban jaye — cash ke saath ya bina. Party ka apna investor profile aur portal.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg></div><div><h4>Bill &amp; Statement link <span class="nw">Naya</span></h4><p>Date to date bill: sirf jo diya woh dikhe, payments alag. Bank-style public link WhatsApp par — customer khud dekhe.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-ticket"/></svg></div><div><h4>Khata parchi — cash <span class="nw">Naya</span></h4><p>Customer parchi laye aur saman ki jagay paise le jaye: khata charge, stock par asar nahi, malik ko WhatsApp.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg></div><div><h4>ERP tables &amp; ID search <span class="nw">Naya</span></h4><p>Har register bank-style grid mein: Debit / Credit alag box. Kahin bhi voucher ID, trip ID ya bypass ID se dhoondein.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg></div><div><h4>Pro printing <span class="nw">Naya</span></h4><p>Bill, ledger, challan aur statement A4 par saaf — browser ka URL ya tareekh kabhi print nahi hoti.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-coins"/></svg></div><div><h4>Investors &amp; munafa ka batwara</h4><p>Investor ka paisa, us se fuel ki deal, aur bikne par munafa apne % me (jaise 60/40) khud batta hai. Nuqsan bhi usi % me. Har investor ka Debit/Credit khata, aur CEO dashboard par: hum ne kitna kamaya, unka kitna.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg></div><div><h4>Investor ka apna portal</h4><p>Link + PIN: pump ke zimme kitna, har deal ka poora hisaab, ROI, mahana munafa chart, statement print/CSV — aur wahin se paisa nikalne ki request. CEO ek tap me pay kare.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg></div><div><h4>Har mansookhi par PIN</h4><p>Koi bhi entry cancel karne par wajah + apna 4-digit PIN. Khuli screen se koi entry na mita sake — har mansookhi audit me naam ke sath.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg></div><div><h4>Meter reset / repair</h4><p>Meter kharab ho, badle ya zero ho jaye — chalti shift me bhi. Purane aur naye meter ke litre dono gine jate hain, cash ka hisaab barqarar, CEO ko alert.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg></div><div><h4>Pro statements</h4><p>Supplier, wholesale aur khata statement me gaari number, litre, rate, Debit aur Credit alag khanon me — bank jaisa print, letterhead ke sath.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-container"/></svg></div><div><h4>Wholesale officer desk</h4><p>Sirf officer ki entries: udhaar maal = Credit, supply di = Debit. Report/print me dono ka total aur farq khud.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-truck"/></svg></div><div><h4>Client se maal (tanker trip)</h4><p>Client se fuel liya? Tanker trip me &quot;Client se&quot; chunein — maal stock me, aur raqam client ke khate se khud adjust.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-spark"/></svg></div><div><h4>Smart search</h4><p>Ek box me kuch bhi: page, setting, customer, gaari number, meter, supplier, bank — ghalat spelling par bhi mil jata hai.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg></div><div><h4>Bijli ki raftaar</h4><p>Dashboard aur reports milliseconds me. Kisi bhi phone par entry ho, baqi saari screens khud update — refresh ki zaroorat nahi.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-container"/></svg></div><div><h4>Wholesale ERP — supply voucher</h4><p>Ek voucher me kai fuel lines + kiraya, ek hi number (WS-123). Post se pehle screen par: credit limit check, Dr/Cr posting preview, tank me kitna bachega aur is voucher ka munafa. Client ko poora bill ek WhatsApp message me.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg></div><div><h4>Party ledger &amp; supply invoices</h4><p>Bank statement jaisa client ledger: opening, Dr, Cr, running balance, aging (0-30/31-60/90+), unpaid bills FIFO se. Har bill Paid / Partly / Unpaid / Overdue — letterhead par print, Excel, WhatsApp.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-truck"/></svg></div><div><h4>Order to cash board</h4><p>Portal ki request → order book → supply (unpaid) → overdue → paid: har deal ek board par. CEO wahin se approve kare, officer wahin se voucher banaye.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-calc"/></svg></div><div><h4>Financial statements (accountant style)</h4><p>Profit &amp; Loss pichle mahine ke muqable me, Balance Sheet (Assets = Liabilities + Equity check), Trial Balance, Journal (har voucher Dr/Cr), receivable aging aur ek safhe ka Monthly pack. Excel aur Tally XML export.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg></div><div><h4>Day Book — Dr/Cr running balance</h4><p>CEO dashboard ki din bhar ki entries Day Book ki shakal me: voucher, particulars, litre, rate, Debit, Credit aur har line par balance — POS, cashier aur wholesale alag alag bhi.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg></div><div><h4>Search + 10 entries per page</h4><p>Har ERP page par search (voucher, gaari, ref, raqam) aur 10 entries per page; ledger server se page-by-page aata hai — 5 saal purana client bhi phone par turant khulta hai.</p></div></div>
+      </div>
+    </div>
+
+    <div class="fgroup">
+      <h3><span class="gi"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg></span> Top-class security &amp; naye features</h3>
+      <div class="feat">
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></div><div><h4>Admin 2FA + encrypted secrets</h4><p>Login par WhatsApp OTP; saare keys aur passwords database mein encrypt — backup leak ho to bhi bekaar.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-cam"/></svg></div><div><h4>QR haazri + chehra match</h4><p>Worker QR scan kare, 6-hindson ka code aur selfie — chehra match (AI) aur geofence se door ki jaali haazri band.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-coins"/></svg></div><div><h4>Live cash position</h4><p>Office drawer, salesmen ke paas aur har bank — abhi kitna paisa kahan hai, tally farq ke sath.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg></div><div><h4>Fraud alerts</h4><p>Meter rollback, baar-baar discount, raat ki badi sale, had se zyada test litre — foran owner ko ittila.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg></div><div><h4>Audit log + mere devices</h4><p>Har login device aur IP ke sath; 2FA/QR fail sab record. Apne saare devices dekhein, ek tap mein doosre sign-out.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-truck"/></svg></div><div><h4>Auto tanker order</h4><p>Tank kam hote hi ready draft order — review kar ke ek tap par supplier ko WhatsApp.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></div><div><h4>Handover dono-taraf sign</h4><p>Salesman cashier ke amount par sign kare — jhagda khatam, record dono ki tasdeeq se.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-wa"/></svg></div><div><h4>Shaam ki report + khata portal</h4><p>Rozana raat owner ko sales/cash/kharcha WhatsApp par; khata customer apne link se balance, parchiyan aur paigham bheje.</p></div></div>
+      </div>
+    </div>
+
+    <div class="fgroup">
       <h3><span class="gi"><svg class="ic" aria-hidden="true"><use href="#i-pump"/></svg></span> Bikri &amp; Shift</h3>
       <div class="feat">
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-pump"/></svg></div><div><h4>Sale / POS</h4><p>Petrol, diesel, hi-octane — ek tap mein bikri aur parchi.</p></div></div>
@@ -491,6 +642,28 @@
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg></div><div><h4>Khata (Udhaar)</h4><p>Har customer ka udhaar alag, limit aur WhatsApp par yaad-dahani.</p></div></div>
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-ticket"/></svg></div><div><h4>Coupons &amp; Wallet</h4><p>Advance wallet, coupon aur loyalty — pakke customer ke liye.</p></div></div>
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-wa"/></svg></div><div><h4>WhatsApp CRM</h4><p>Customer ke message ka jawab aur bill — sab WhatsApp par.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-coins"/></svg></div><div><h4>Advance wapas</h4><p>Zyada payment aa gayi? Customer, client ya supplier ka advance cash/bank se wapas — WhatsApp receipt ke saath.</p></div></div>
+      </div>
+    </div>
+
+    <div class="fgroup">
+      <h3><span class="gi"><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg></span> Parchi Billing</h3>
+      <div class="feat">
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg></div><div><h4>Tez parchi entry <span class="nw">Naya</span></h4><p>Ek screen par kai parchiyan — keyboard se, photo, awaaz ya Excel se.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg></div><div><h4>Parchi Book <span class="nw">Naya</span></h4><p>Paid / Unpaid / thori baqi, filter, print, PDF aur WhatsApp.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></div><div><h4>Milan (match) <span class="nw">Naya</span></h4><p>Customer ki list se milayein — missing aur farq wali parchi foran.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-truck"/></svg></div><div><h4>Gaari statement <span class="nw">Naya</span></h4><p>Har gaari ka alag hisaab — khata customer, wholesale client aur supplier.</p></div></div>
+      </div>
+    </div>
+
+    <div class="fgroup">
+      <h3><span class="gi"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg></span> Tanker Tracking <span class="nw">Add-on</span></h3>
+      <div class="feat">
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg></div><div><h4>Live naqsha <span class="nw">Naya</span></h4><p>Har tanker kahan hai, kitni der ruka, kab pohanchega — satellite view ke saath.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg></div><div><h4>Loss aur chori alert <span class="nw">Naya</span></h4><p>Seal, challan aur litre se loss Rupay mein; off-route, late aur anjaani jagah alert.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-coins"/></svg></div><div><h4>Trip ka munafa <span class="nw">Naya</span></h4><p>Driver kharche manzoori se, kiraya, fuel — har trip ka kharcha aur munafa.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-wrench"/></svg></div><div><h4>Kaghaz &amp; service <span class="nw">Naya</span></h4><p>Licence, fitness, insurance aur oil change ki yaad-dahani khud.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-wa"/></svg></div><div><h4>Shaam ka summary <span class="nw">Naya</span></h4><p>Roz shaam malik ko WhatsApp par tanker report.</p></div></div>
       </div>
     </div>
 
@@ -524,6 +697,7 @@
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-pump"/></svg></div><div><h4>Tank &amp; Stock</h4><p>Kitna tel tank mein, kab khatam hoga — sab live.</p></div></div>
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg></div><div><h4>Stock register</h4><p>Aaya kitna, bika kitna, bacha kitna — poora khata-bahi.</p></div></div>
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-shop"/></svg></div><div><h4>Shop &amp; Lubricants</h4><p>Mobil oil aur dukaan ka saaman — chhoti POS.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg></div><div><h4>Supplier invoice</h4><p>Ek bill par kai oil/filter ek saath receive — supplier khata + payment, stock khud set.</p></div></div>
       </div>
     </div>
 
@@ -541,6 +715,7 @@
       <h3><span class="gi"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg></span> Malik ka Control &amp; AI</h3>
       <div class="feat">
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg></div><div><h4>Reports &amp; Insights</h4><p>Aaj ka nafa, mahana PDF report — ghar baithe sab dekhein.</p></div></div>
+        <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg></div><div><h4>Wholesale nafa</h4><p>Retail aur wholesale ka alag munafa, har fuel ka margin — Profit page par saaf.</p></div></div>
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg></div><div><h4>Corrections (Void)</h4><p>Koi ghalat entry? CEO ek click mein theek kare, 0 farq.</p></div></div>
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg></div><div><h4>Audit log</h4><p>Kis ne kya badla, kab — har tabdeeli ka poora record.</p></div></div>
         <div class="card"><div class="ico"><svg class="ic" aria-hidden="true"><use href="#i-bot"/></svg></div><div><h4>AI Automations</h4><p>Yaad-dahani, wasooli aur rozana kaam — AI khud kare.</p></div></div>
@@ -569,6 +744,18 @@
         <div class="frame"><img class="shot" src="shots/khata.jpg" alt="Khata — asli screen" loading="lazy"></div>
         <h4><svg aria-hidden="true"><use href="#i-book"/></svg> Khata (Udhaar)</h4>
         <p>Har customer ka udhaar, limit aur WhatsApp yaad-dahani.</p>
+      </div>
+
+      <div class="gitem">
+        <div class="frame"><img class="shot" src="shots/parchi.jpg" alt="Parchi Book — asli screen" loading="lazy"></div>
+        <h4><svg aria-hidden="true"><use href="#i-receipt"/></svg> Parchi Book</h4>
+        <p>Har parchi ka status, filter aur payment — print ya WhatsApp.</p>
+      </div>
+
+      <div class="gitem">
+        <div class="frame"><img class="shot" src="shots/tankers.jpg" alt="Tanker Tracking — asli screen" loading="lazy"></div>
+        <h4><svg aria-hidden="true"><use href="#i-pin"/></svg> Tanker Tracking</h4>
+        <p>Live naqsha, alerts, kaghaz aur driver ke kharche — phone par.</p>
       </div>
 
       <div class="gitem">
@@ -672,6 +859,8 @@
         <li><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg><span><b>Har tabdeeli ka record</b> — kis ne kya badla (audit).</span></li>
         <li><svg class="ic" aria-hidden="true"><use href="#i-cloud"/></svg><span><b>Roz backup</b> — data kabhi zaya nahi hota.</span></li>
         <li><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><span><b>Alag-alag pump</b> — har kisi ka data poori tarah juda.</span></li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg><span><b>Mansookhi par PIN</b> — entry cancel karne ke liye apna PIN aur wajah.</span></li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span><b>Roz hisaab ka tally</b> — books check 0 farq; har module ki test se jaanch.</span></li>
       </ul>
     </div>
   </div>
@@ -723,9 +912,13 @@
     <div class="links">
       <a href="/privacy">Privacy</a>
       <a href="/terms">Terms</a>
-      <a href="WHATSAPP_URL">WhatsApp</a>
+      <a href="SIGNUP_URL">Muft shuru karein</a>
+      <a href="WHATSAPP_URL">WhatsApp: WHATSAPP_NUMBER</a>
     </div>
-    <span>Pakistan ke pump maalikaan ke liye · Made with care</span>
+  </div>
+  <div class="wrap" style="margin-top:20px;padding-top:16px;border-top:1px solid rgba(255,255,255,.12);font-size:.85rem;color:#9fc7b6">
+    <span>© __YEAR__ Petrol PumpAI — Pakistan ke pump maalikaan ke liye.</span>
+    <span>Har haq mehfooz · All rights reserved</span>
   </div>
 </footer>
 
@@ -760,3 +953,4 @@
     document.addEventListener('keydown',function(e){if(e.key==='Escape'&&lb&&!lb.hidden)closeLb();});
   })();
 </script>
+
