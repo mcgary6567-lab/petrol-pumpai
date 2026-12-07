@@ -194,7 +194,8 @@ export default function Pos() {
   const fullCashKhata = pay === "khata" && Boolean(khata?.cashOn && (khata?.fullCash || (khata?.itemsOn && !(value > 0))));
   // "parchi se kam tel · baqi cash": by default the number typed above is the PARCHI's total (what the slip says), so the
   // nozzle gave parchi − baqi litres; the salesman can switch it to mean the nozzle litres (then baqi comes on top)
-  const baqiMode = pay === "khata" && Boolean(khata?.cashOn && !khata?.fullCash && !khata?.itemsOn && !khata?.pending);
+  // also "shop saman diya" when fuel was given too (with nothing typed above, the parchi litres go below = fullCashKhata)
+  const baqiMode = pay === "khata" && !fullCashKhata && Boolean(khata?.cashOn && !khata?.fullCash && !khata?.pending);
   const topParchi = baqiMode && !khata?.topIsNozzle;
   const baqiL = baqiMode ? (khata?.cashBackLitres ?? 0) : 0;
   const nozzleL = topParchi ? Math.max(0, Math.round((litres - baqiL) * 1000) / 1000) : litres;
@@ -562,7 +563,7 @@ export default function Pos() {
                     {baqiMode && <div className="col-span-2 flex flex-wrap items-center gap-1.5 text-xs"><span className="text-slate-600">Upar likha ({num(litres, 2)} L):</span>
                       {([[false, "Parchi ka kul · کل پرچی"], [true, "Nozzle ka tel · نوزل"]] as const).map(([nz, l]) => (
                         <button key={String(nz)} type="button" onClick={() => setKhata({ ...khata, topIsNozzle: nz })} className={`rounded-full px-3 py-1 font-semibold ring-1 ${!!khata.topIsNozzle === nz ? "bg-amber-600 text-white ring-amber-600" : "bg-white text-amber-900 ring-amber-300"}`}>{l}</button>))}</div>}
-                    {khata.itemsOn && <p className="col-span-2 text-xs text-slate-600">Tel bhi diya hai to upar nozzle ka amount likhein; parchi ka jo hissa saman / cash me gaya wo neeche <b>Baqi litres</b> me. Sirf saman diya hai to upar khaali chhor kar poore parchi litres yahan likhein.</p>}
+                    {khata.itemsOn && <p className="col-span-2 text-xs text-slate-600">Tel bhi diya hai to upar <b>parchi ke kul litres</b> likhein; parchi ka jo hissa saman / cash me gaya wo neeche <b>Baqi litres</b> me (nozzle = parchi − baqi). Sirf saman diya hai to upar khaali chhor kar poore parchi litres yahan likhein.</p>}
                     <label className="block"><span className="text-xs text-slate-600">{fullCashKhata ? "Parchi litres" : "Baqi litres"}</span>
                       <input className="input min-h-10" type="number" min={0} step="any" inputMode="decimal" value={khata.cashBackLitres ?? ""} placeholder="e.g. 70"
                         onChange={(e) => { const v = e.target.value; setKhata({ ...khata, cashBackLitres: v === "" ? undefined : Math.max(0, Number(v)) }); }} /></label>
@@ -638,7 +639,7 @@ export default function Pos() {
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm sm:text-lg">
                   <span className="rounded-lg px-2 py-0.5 font-bold text-white sm:px-3 sm:py-1" style={{ background: fuelOf(product).color }}>⛽ {fuelOf(product).en} · <Ur>{fuelOf(product).ur}</Ur></span>
                   <span className="font-semibold tabular-nums">{num(baqiMode && baqiL > 0 ? parchiL : litres, 2)} L × Rs {rate}</span>
-                  {baqiMode && baqiL > 0 && <span className="text-xs text-amber-800 sm:text-sm">(nozzle {num(nozzleL, 2)} L + baqi cash {num(baqiL, 2)} L)</span>}
+                  {baqiMode && baqiL > 0 && <span className="text-xs text-amber-800 sm:text-sm">(nozzle {num(nozzleL, 2)} L + baqi {khata?.itemsOn ? "saman" : "cash"} {num(baqiL, 2)} L)</span>}
                   {pay && <span className="rounded-lg bg-slate-100 px-2 py-0.5 font-semibold sm:px-3 sm:py-1">{PAY.find((x) => x.key === pay)?.en} · <Ur>{PAY.find((x) => x.key === pay)?.ur}</Ur>{pay === "khata" && khata ? ` — ${khata.account.name}` : pay === "wallet" && walletAcct ? ` — ${walletAcct.name}` : cardBank && isBankPay(pay) ? ` — ${cardBank.name}` : ""}</span>}
                 </div>
                 <div className="flex items-center justify-between gap-3 rounded-xl bg-emerald-50 px-4 py-1.5 ring-1 ring-emerald-200 sm:block sm:py-2 sm:text-right">
