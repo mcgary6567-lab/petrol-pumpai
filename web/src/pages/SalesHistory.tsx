@@ -55,6 +55,7 @@ export default function SalesHistory() {
             <div className="card p-3"><div className="text-xs text-slate-500">Amount · <Ur>رقم</Ur></div><div className="text-xl font-bold tabular-nums">{pkr(shownAmt)}</div></div>
             <div className="card p-3"><div className="text-xs text-slate-500">Range total (server)</div><div className="text-xl font-bold tabular-nums">{pkr(data.totals.amount)}</div><div className="text-[11px] text-slate-500">{data.totals.n} sales · {num(data.totals.litres, 0)} L{data.rows.length >= data.limit ? ` · pehli ${data.limit} dikh rahi hain` : ""}</div></div>
           </div>
+          {data.baqi?.n > 0 && <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200"><b>Parchi baqi (cash / saman):</b> {pkr(data.baqi.amount)} · {num(data.baqi.litres, 2)} L ({data.baqi.n} sale) — yeh khate mein gaya aur customer ko tel ki jagah cash / saman diya. Nozzle ki sale nahi, is liye upar "Amount" aur "Litres" mein shamil nahi.</div>}
           {data.totals.by_method?.length > 1 && <div className="flex flex-wrap gap-2 text-xs">{data.totals.by_method.map((m: any) => <span key={m.method} className="rounded-full bg-slate-100 px-2.5 py-1">{m.method}: <b className="tabular-nums">{pkr(m.amount)}</b> ({m.n})</span>)}</div>}
           {!rows.length ? <Empty>Is range me koi sale nahi mili · <Ur>کوئی سیل نہیں ملی</Ur></Empty> : (
             <div className="card overflow-x-auto">
@@ -66,6 +67,7 @@ export default function SalesHistory() {
                       <span className="min-w-0 font-medium">{PRODUCT[r.product] ?? r.product} · {num(r.litres, 2)} L <span className="font-normal text-slate-500">@ {r.rate}</span></span>
                       <span className="shrink-0 font-semibold tabular-nums">{pkr(r.amount)}</span>
                     </div>
+                    {r.cash_back_litres > 0 && <div className="text-xs text-amber-800">+ parchi baqi {num(r.cash_back_litres, 2)} L ({pkr(Math.round(r.cash_back_litres * r.rate))}) — {r.items_cost > 0 ? "saman" : "cash"} diya · khate mein kul {pkr(Math.round((r.litres + r.cash_back_litres) * r.rate))}</div>}
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
                       <span>{dt(r.created_at)}</span><LateBadge at={r.created_at} typed={r.entered_at} /><span className="capitalize">· {r.payment_method}</span>{r.station_name && <span>· {r.station_name}</span>}
                       {r.discount ? <span className="text-rose-600">· disc {pkr(r.discount)}</span> : null}
@@ -86,8 +88,9 @@ export default function SalesHistory() {
                   <tr key={r.id} className="border-t border-slate-100 hover:bg-slate-50">
                     <td className="td whitespace-nowrap">{dt(r.created_at)}{r.at_close ? <span className="ml-1 rounded bg-slate-100 px-1 text-[11px]">close</span> : null}<LateBadge at={r.created_at} typed={r.entered_at} className="ml-1" /></td>
                     <td className="td"><IdTag id={`S-${r.id}`} /></td><td className="td">{r.station_name}</td><td className="td">{PRODUCT[r.product] ?? r.product}</td>
-                    <td className="td text-right tabular-nums">{num(r.litres, 2)}</td><td className="td text-right tabular-nums">{r.rate}</td>
-                    <td className="td text-right font-semibold tabular-nums">{pkr(r.amount)}{r.discount ? <span className="block text-[11px] font-normal text-rose-600">disc {pkr(r.discount)}</span> : null}</td>
+                    <td className="td text-right tabular-nums">{num(r.litres, 2)}{r.cash_back_litres > 0 && <span className="block whitespace-nowrap text-[11px] text-amber-800">+ {num(r.cash_back_litres, 2)} baqi</span>}</td><td className="td text-right tabular-nums">{r.rate}</td>
+                    <td className="td text-right font-semibold tabular-nums">{pkr(r.amount)}{r.discount ? <span className="block text-[11px] font-normal text-rose-600">disc {pkr(r.discount)}</span> : null}
+                      {r.cash_back_litres > 0 && <span className="block whitespace-nowrap text-[11px] font-normal text-amber-800" title="Parchi ka jo hissa tel ki jagah cash / saman mein diya — khate mein gaya, nozzle ki sale nahi">+ {pkr(Math.round(r.cash_back_litres * r.rate))} {r.items_cost > 0 ? "saman" : "cash"} · kul {pkr(Math.round((r.litres + r.cash_back_litres) * r.rate))}</span>}</td>
                     <td className="td">{r.payment_method}</td>
                     <td className="td">{r.customer_id && can("customers.view") ? <Link className="text-brand-700 underline" to={`/customers/${r.customer_id}`}>{r.customer_name}</Link> : r.customer_name ?? ""}{r.vehicle_no ? <span className="block text-xs text-slate-500">{r.vehicle_no}</span> : null}</td>
                     <td className="td">{r.slip_no ?? ""}</td>

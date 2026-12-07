@@ -38,10 +38,15 @@ salesHistory.get("/sales/history", requirePerm("sales.view"), h((req) => {
   const W = where.join(" AND ");
   const FROM = `FROM sales s JOIN stations st ON st.id=s.station_id LEFT JOIN customers c ON c.id=s.customer_id LEFT JOIN shifts sh ON sh.id=s.shift_id`;
   const rows = all(`SELECT s.id, s.created_at, s.entered_at, st.name station_name, s.station_id, s.shift_id, sh.attendant, s.product, s.litres, s.rate, s.amount, s.discount, s.payment_method,
-      s.customer_id, c.name customer_name, s.vehicle_no, s.slip_no, s.source, s.at_close ${FROM} WHERE ${W} ORDER BY s.id DESC LIMIT ?`, ...P, f.limit);
+      s.customer_id, c.name customer_name, s.vehicle_no, s.slip_no, s.source, s.at_close,
+      COALESCE(s.cash_back_litres,0) cash_back_litres, COALESCE(s.cash_back,0) cash_back, COALESCE(s.items_cost,0) items_cost ${FROM} WHERE ${W} ORDER BY s.id DESC LIMIT ?`, ...P, f.limit);
   const tot = get(`SELECT COUNT(*) n, COALESCE(SUM(s.litres),0) litres, COALESCE(SUM(s.amount),0) amount ${FROM} WHERE ${W}`, ...P)!;
+  // the part of a khata parchi NOT taken as fuel (baqi cash / shop saman / poora parcha cash): billed to the khata, but no nozzle
+  // sale — shown beside the sales (never added to them) so a 0-litre "poora parcha cash" row is not a mystery
+  const baqi = get(`SELECT COUNT(*) n, COALESCE(SUM(s.cash_back_litres),0) litres, COALESCE(SUM(s.cash_back_litres * s.rate),0) amount ${FROM} WHERE ${W} AND COALESCE(s.cash_back_litres,0) > 0`, ...P)!;
   return {
     from, to, rows, limit: f.limit,
+    baqi: { n: baqi.n, litres: round2(baqi.litres), amount: round2(baqi.amount) },
     totals: {
       n: tot.n, litres: round2(tot.litres), amount: round2(tot.amount),
       by_method: all(`SELECT s.payment_method method, COUNT(*) n, ROUND(SUM(s.amount),2) amount ${FROM} WHERE ${W} GROUP BY s.payment_method ORDER BY amount DESC`, ...P),

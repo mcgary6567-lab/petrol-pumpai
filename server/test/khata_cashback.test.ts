@@ -134,6 +134,13 @@ test("poora parcha cash: no fuel pumped, whole slip billed to khata as cash, sto
   const tankAfter = db.get("SELECT COALESCE(SUM(current_l),0) v FROM tanks tk JOIN stations s ON s.id=tk.station_id WHERE s.tenant_id=? AND tk.product='HSD'", t)!.v as number;
   near(tankAfter, tankBefore, "no fuel left the tank");
 
+  // sales history: the 0-litre row carries its parchi part, and the page shows it beside (not inside) the sales totals
+  const hist = ok(await call("admin", "GET", "/api/sales/history"), "history");
+  const row = hist.rows.find((r: any) => r.id === sale.id);
+  near(row.cash_back_litres, 50, "history row shows the 50 L baqi");
+  near(row.amount, 0, "still no fuel revenue on the row");
+  assert.ok(hist.baqi.n >= 1 && hist.baqi.litres >= 50, "history lists the parchi baqi separately");
+
   await tallyBooks("after poora parcha cash");
 });
 
