@@ -13,6 +13,7 @@ import { FullEditEntry } from "./FullEdit";
 import { EditSale } from "../pages/Corrections";
 import { PRODUCTS, num, pkr } from "../lib/format";
 import { LateBadge } from "./LateBadge";
+import { printNow } from "../lib/printNow";
 
 const dt = (s: string) => new Date(s).toLocaleString("en-PK", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -83,6 +84,8 @@ export function EntryView({ customerId, lineId, canEdit, onClose, onChanged }: {
       {!data ? <Loading /> : (
         <div className="space-y-3">
           <div className="rounded-xl border border-slate-200 p-3">
+            {data.customer && <Row k="Customer · گاہک" v={`${data.customer.name}${data.customer.phone ? ` · ${data.customer.phone}` : ""}`} />}
+            <Row k="Entry no." v={`K-${e.id}`} />
             <Row k="Kism" v={e.type === "credit" ? "Payment (jama)" : "Charge (udhaar)"} />
             <Row k="Tareekh / waqt" v={dt(e.created_at)} />
             <Row k="Amount" v={<span className={data.is_refund ? "text-rose-700" : e.type === "credit" ? "text-emerald-700" : ""}>{data.is_refund ? "− " : e.type === "credit" ? "−" : "+"}{pkr(e.amount)}{data.is_refund ? " (paisa bahar)" : ""}</span>} />
@@ -117,13 +120,15 @@ export function EntryView({ customerId, lineId, canEdit, onClose, onChanged }: {
               <Row k="Entry ki" v={s.created_by_name} />
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            {data.print_url && <a className="btn-secondary" href={`${data.print_url}?print=1`} target="_blank" rel="noreferrer"><Printer size={15} /> Print / PDF</a>}
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
+            {/* prints exactly this panel (on the letterhead), so the paper matches what is on the screen */}
+            <button type="button" className="btn-secondary print:hidden" onClick={() => printNow({ title: `Khata entry K-${e.id}` })}><Printer size={15} /> Print / PDF</button>
+            {data.print_url && <a className="btn-secondary print:hidden" href={`${data.print_url}?print=1`} target="_blank" rel="noreferrer"><Printer size={15} /> Pump rasid · رسید</a>}
             {data.can_whatsapp && <button className="btn-secondary" disabled={busy} onClick={whatsapp}><Send size={15} /> WhatsApp</button>}
             {canEdit && (data.can_edit_sale || data.can_edit_entry) && <button className="btn-primary ml-auto" onClick={() => setEditing(true)}><Pencil size={15} /> Edit</button>}
           </div>
-          {canEdit && !(data.can_edit_sale || data.can_edit_entry) && <p className="text-xs text-slate-500">Ye entry yahan se edit nahi hoti (meter-settlement / shop / coupon type). Zaroorat ho to Corrections se void karein.</p>}
-          {!data.can_whatsapp && <p className="text-xs text-slate-500">WhatsApp ke liye customer ka number add karein.</p>}
+          {canEdit && !(data.can_edit_sale || data.can_edit_entry) && <p className="text-xs text-slate-500 print:hidden">Ye entry yahan se edit nahi hoti (meter-settlement / shop / coupon type). Zaroorat ho to Corrections se void karein.</p>}
+          {!data.can_whatsapp && <p className="text-xs text-slate-500 print:hidden">WhatsApp ke liye customer ka number add karein.</p>}
         </div>
       )}
     </Modal>

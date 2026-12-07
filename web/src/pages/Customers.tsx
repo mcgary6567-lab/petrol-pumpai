@@ -152,7 +152,7 @@ function CustomerForm({ open, onClose, onSaved, initial }: { open: boolean; onCl
   const { busy, run } = useAction();
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const body: any = { ...f, credit_limit: Number(f.credit_limit) || 0 };
+    const body: any = { ...f, credit_limit: Number(f.credit_limit) || 0, opt_in: !!f.opt_in };
     if (!can("credit.set_limit")) { delete body.credit_limit; delete body.opening_balance; delete body.opening_kind; }
     else if (!initial) {
       body.opening_balance = Math.abs(Number(f.opening_balance) || 0) || undefined;
@@ -227,7 +227,7 @@ function CustomerDetail({ id, onClose, onChanged }: { id: string; onClose: () =>
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
             {phone(c.phone)} · {c.type} · {c.city ?? "—"} {c.segment && <Badge tone={segTone[c.segment]}>{c.segment}</Badge>} {!c.opt_in && <Badge tone="slate">Opted out</Badge>} {!c.active && <Badge tone="slate">Archived</Badge>}
             {can("customers.edit") && <button className="ml-auto min-h-9 px-1 text-xs text-brand-600 hover:underline" onClick={() => setEdit(true)}><Pencil size={12} className="inline" /> Edit</button>}
-            {can("customers.edit") && <button className="min-h-9 px-1 text-xs text-slate-500 hover:underline" disabled={busy} onClick={() => confirm(c.active ? `Archive ${c.name}? They leave the POS, lists and campaigns; their history stays. Khata must be settled first.` : `Bring ${c.name} back?`) && run(() => api(`/customers/${c.id}/archive`, { body: { archived: c.active } }), c.active ? "Archived" : "Restored").then(() => { refresh(); onChanged(); })}>{c.active ? "Archive" : "Restore"}</button>}
+            {can("customers.edit") && <button className="min-h-9 px-1 text-xs text-slate-500 hover:underline" disabled={busy} onClick={() => confirm(c.active ? `Archive ${c.name}? They leave the POS, lists and campaigns; their history stays. Khata must be settled first.` : `Bring ${c.name} back?`) && run(() => api(`/customers/${c.id}/archive`, { body: { archived: !!c.active } }), c.active ? "Archived" : "Restored").then(() => { refresh(); onChanged(); })}>{c.active ? "Archive" : "Restore"}</button>}
             <PartyAdmin kind="customer" id={c.id} name={c.name} backTo="/customers" onDone={onChanged} className="!min-h-9 !px-2 !py-1 !text-xs" />
           </div>
           <LinkedClientChip customerId={c.id} />

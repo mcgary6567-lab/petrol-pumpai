@@ -82,3 +82,25 @@ test("encrypted backup: password goes in a POST for a one-time ticket — never 
   const old = await fetch(`${base}/api/backups/${name}/enc?pass=very-secret-pass`, { headers: { authorization: `Bearer ${tokens.admin}` } });
   assert.equal(old.status, 400, "password in the URL no longer accepted");
 });
+
+test("customer edit / archive take the stored 1 / 0 as yes / no (no red 'expected boolean' error)", async () => {
+  const c = ok(await call("admin", "POST", "/api/customers", { name: "Fazal Din", phone: "03001112233", type: "retail" }), "add");
+  const id = c.id ?? c.customer?.id;
+  ok(await call("admin", "PATCH", `/api/customers/${id}`, { name: "Fazal Din Khan", phone: "03001112233", opt_in: 1, city: "D.I. Khan" }), "edit with opt_in 1");
+  ok(await call("admin", "POST", `/api/customers/${id}/archive`, { archived: 1 }), "archive with 1");
+  ok(await call("admin", "POST", `/api/customers/${id}/archive`, { archived: 0 }), "restore with 0");
+  ok(await call("admin", "POST", `/api/customers/${id}/archive`, { archived: true }), "archive with true");
+});
+
+test("supplier page: goods on udhaar show once in the feed, and each supplier's balance shows how it is made", async () => {
+  const sup = ok(await call("admin", "POST", "/api/suppliers", { name: "Test Depot Udhaar", opening_balance: 1000000 }), "supplier");
+  const sid = sup.id ?? sup.supplier?.id;
+  const tank = ok(await call("admin", "GET", "/api/stations"), "stations")[0].tanks.find((t: any) => t.product === "HSD");
+  ok(await call("manager", "POST", "/api/stock/delivery", { tank_id: tank.id, invoice_l: 1000, received_l: 1000, supplier_id: sid, purchase_rate: 300 }), "delivery");
+  const feed = ok(await call("admin", "GET", "/api/day-feed?scope=supplier"), "feed");
+  const rows = (feed.rows ?? feed.entries ?? feed).filter((r: any) => r.party === "Test Depot Udhaar");
+  assert.equal(rows.length, 1, `one line for one delivery: ${JSON.stringify(rows.map((r: any) => r.label))}`);
+  const s = ok(await call("admin", "GET", "/api/suppliers"), "suppliers").find((x: any) => x.id === sid);
+  near(s.breakdown.opening, 1000000); near(s.breakdown.bought, 300000);
+  near(s.breakdown.opening + s.breakdown.bought - s.breakdown.paid + s.breakdown.other, s.owed, "parts add up to the balance");
+});

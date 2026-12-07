@@ -78,7 +78,8 @@ dayfeed.get("/day-feed", requireAny("dashboard.view", "cashier.desk", "reports.v
   }
   // tanker deliveries (stock received)
   if (scope === "all" || scope === "supplier") for (const d of all(`SELECT d.id, d.created_at, d.received_l, d.purchase_rate, k.product, s.name supplier FROM deliveries d JOIN tanks k ON k.id=d.tank_id JOIN stations st ON st.id=k.station_id
-       LEFT JOIN suppliers s ON s.id=d.supplier_id WHERE st.tenant_id=? AND d.created_at>=? AND d.created_at<?`, ...P))
+       LEFT JOIN suppliers s ON s.id=d.supplier_id WHERE st.tenant_id=? AND d.created_at>=? AND d.created_at<?
+       ${scope === "supplier" ? "AND NOT EXISTS (SELECT 1 FROM supplier_txns x WHERE x.delivery_id=d.id)" : ""}`, ...P))
     rows.push({ id: `dlv-${d.id}`, at: d.created_at, kind: "supply", who: null, party: d.supplier ?? null,
       label: `Supply aayi · ${PRODUCTS[d.product] ?? d.product}`, amount: round2((d.received_l ?? 0) * (d.purchase_rate ?? 0)), dir: "neutral", ref: null,
       litres: d.received_l ? round2(d.received_l) : undefined, rate: d.purchase_rate ? round2(d.purchase_rate) : undefined });
@@ -88,7 +89,7 @@ dayfeed.get("/day-feed", requireAny("dashboard.view", "cashier.desk", "reports.v
        FROM supplier_txns x JOIN suppliers s ON s.id=x.supplier_id WHERE x.tenant_id=? AND x.created_at>=? AND x.created_at<?`, ...P)) {
     const pay = x.type === "payment";
     rows.push({ id: `stx-${x.id}`, at: x.created_at, kind: pay ? "pay" : x.type === "purchase" ? "supply_bill" : "adjust", who: x.who ?? null, party: x.supplier ?? null,
-      label: pay ? `Supplier ko diya${x.method ? ` · ${x.method}` : ""}` : x.type === "purchase" ? `Udhaar maal${x.product ? ` · ${PRODUCTS[x.product] ?? x.product}` : ""}` : `Adjustment${x.note ? ` · ${x.note}` : ""}`,
+      label: pay ? `Supplier ko diya${x.method ? ` · ${x.method}` : ""}` : x.type === "purchase" ? `Maal aaya (udhaar)${x.product ? ` · ${PRODUCTS[x.product] ?? x.product}` : ""}` : `Adjustment${x.note ? ` · ${x.note}` : ""}`,
       amount: round2(x.amount ?? 0), dir: pay ? "out" : x.type === "purchase" ? "neutral" : "neutral", ref: null,
       litres: !pay && x.litres ? round2(x.litres) : undefined, rate: !pay && x.rate ? round2(x.rate) : undefined });
   }

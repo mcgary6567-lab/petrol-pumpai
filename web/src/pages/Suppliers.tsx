@@ -96,6 +96,9 @@ export default function Suppliers() {
                 <span className="min-w-0">
                   <span className="block font-medium">{s.company ? <><span className="text-slate-900">{s.company}</span> <span className="text-slate-400">—</span> {s.name}</> : s.name}</span>
                   <span className="text-xs text-slate-500">{[s.phone ? phone(s.phone) : "", s.month_l ? `${num(s.month_l)} L this month` : "", s.last_purchase ? `bought ${ago(s.last_purchase)}` : ""].filter(Boolean).join(" · ")}</span>
+                  {s.breakdown && (Math.abs(s.breakdown.opening) > 0.5 || s.breakdown.bought > 0.5 || s.breakdown.paid > 0.5) && <span className="mt-0.5 block text-[11px] tabular-nums text-slate-500">
+                    {[Math.abs(s.breakdown.opening) > 0.5 && `Purana baqi ${pkr(s.breakdown.opening)}`, s.breakdown.bought > 0.5 && `+ maal ${pkr(s.breakdown.bought)}`, s.breakdown.paid > 0.5 && `− diya ${pkr(s.breakdown.paid)}`,
+                      Math.abs(s.breakdown.other) > 0.5 && `${s.breakdown.other > 0 ? "+" : "−"} doosri entries ${pkr(Math.abs(s.breakdown.other))}`].filter(Boolean).join(" ").replace(/^\+ /, "")} = {pkr(s.owed)}</span>}
                 </span>
                 <span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{pkr(s.total_owed ?? s.owed)}</span><span className="text-[11px] text-slate-500">we owe · <Ur>باقی</Ur></span>
                   {Math.abs(s.bypass_owed ?? 0) > 0.5 && <span className="block text-[11px] tabular-nums text-slate-500">pump {pkr(s.owed)} · bypass {pkr(s.bypass_owed)}</span>}</span>
@@ -106,7 +109,8 @@ export default function Suppliers() {
       ))}
       {groups.length > 0 && (
         <div className="card flex items-center justify-between gap-2 px-4 py-3 font-semibold">
-          <span>Total — we owe all suppliers{q ? " (filtered)" : ""} · <Ur>کل باقی</Ur></span>
+          <span>Total — we owe all suppliers{q ? " (filtered)" : ""} · <Ur>کل باقی</Ur>
+            <span className="block text-[11px] font-normal text-slate-500">Shuru se ab tak: purana baqi + sab maal − sab payment. Neeche wali list sirf chuni hui tareekh ki entries hai.</span></span>
           <span className="tabular-nums text-rose-600">{pkr(shown.reduce((a, s) => a + Math.max(0, s.total_owed ?? s.owed ?? 0), 0))}</span>
         </div>
       )}

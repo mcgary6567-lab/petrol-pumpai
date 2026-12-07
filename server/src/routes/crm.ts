@@ -44,8 +44,10 @@ crm.get("/customers", requirePerm("customers.view"), h((req) => {
 }));
 
 /** Archive a customer (hidden from the POS, lists and campaigns) or bring one back. History stays. */
+/** A yes/no that also takes the 1 / 0 the database keeps (an untouched checkbox sends the stored number back). */
+const flag = z.union([z.boolean(), z.number()]).transform((v) => Boolean(v));
 crm.post("/customers/:id/archive", requirePerm("customers.edit"), h((req) => {
-  const b = parse(z.object({ archived: z.boolean() }), req.body);
+  const b = parse(z.object({ archived: flag }), req.body);
   const c = ownCustomer(tid(req), Number(req.params.id));
   if (b.archived && Math.abs(c.balance ?? 0) > 0.5) throw new AppError(400, `Settle the khata first — ${c.name} ${c.balance > 0 ? "owes" : "has advance"} Rs ${Math.abs(Math.round(c.balance)).toLocaleString()}`);
   if (b.archived && (c.wallet_balance ?? 0) > 0.5) throw new AppError(400, `Refund the wallet first — Rs ${Math.round(c.wallet_balance).toLocaleString()} left`);
@@ -56,7 +58,7 @@ crm.post("/customers/:id/archive", requirePerm("customers.edit"), h((req) => {
 
 const customerBody = z.object({
   name: z.string().min(2), phone: z.string().min(10), type: z.string().max(40).default("retail"), // one of Settings → Lists → Customer types
-  city: z.string().optional().nullable(), credit_limit: z.number().min(0).default(0), opt_in: z.boolean().default(true), notes: z.string().optional().nullable(),
+  city: z.string().optional().nullable(), credit_limit: z.number().min(0).default(0), opt_in: flag.default(true), notes: z.string().optional().nullable(),
 });
 
 const vehicleBody = z.object({ plate_no: z.string().min(3).max(40), fuel: productSchema().optional().nullable(), daily_limit_l: z.number().positive().optional().nullable() });
