@@ -4,6 +4,7 @@ import { api, useApi } from "../lib/api";
 import { Field, Modal, useAction } from "./ui";
 import { AccountPicker } from "./BankParts";
 import { PRODUCTS, num, pkr } from "../lib/format";
+import { askConfirm } from "./Ask";
 
 const PAY = ["Cash", "Bank transfer", "Raast", "JazzCash", "Easypaisa", "Cheque"];
 const isCash = (m: string) => /^cash$/i.test(m);
@@ -66,9 +67,9 @@ export function ShiftToClient({ x, onDone, url, startOpen = false }: { x: any; o
   const khataCut = paid > 0.5 && withPay ? Number(check.data?.unpaid ?? 0) : Number(x.amount ?? 0);
   const shift = () => run(() => api(url ?? `/bypass/purchases/${x.id}/to-client`, { body: { client_id: Number(client), reason, ...(!url && paid > 0.5 ? { with_payment: withPay } : {}) } }), "Client ke khate par shift ho gaya")
     .then((ok) => { if (ok) onDone(); });
-  const link = () => {
+  const link = async () => {
     if (!pick || !check.data?.supplier?.id) return;
-    if (!confirm(`${supplierName} aur ${pick.name} ek hi party hain? Supplier card is client se hamesha ke liye jud jayega. Agar is client ka koi aur supplier card hai to wo isi me mil jayega.`)) return;
+    if (!await askConfirm(`${supplierName} aur ${pick.name} ek hi party hain? Supplier card is client se hamesha ke liye jud jayega. Agar is client ka koi aur supplier card hai to wo isi me mil jayega.`)) return;
     run(() => api(`/suppliers/${check.data.supplier.id}/link-client`, { body: { client_id: pick.id } }), (r: any) => `Jor diya — ${supplierName} ab ${pick.name} ka supplier card hai${r.merged ? ` (${r.merged.name} ka card is me mil gaya)` : ""}. Is bill ko shift karne ki zarurat nahi.`)
       .then((ok) => { if (ok) onDone(); });
   };
@@ -144,7 +145,7 @@ export function SupplierClientLink({ supplier, onDone }: { supplier: any; onDone
   const pick = (clients.data ?? []).find((c: any) => String(c.id) === client);
   if (supplier.client_id) return (
     <span className="inline-flex min-h-10 items-center gap-2 rounded-full bg-violet-50 px-3 text-xs text-violet-800 ring-1 ring-violet-200">🔗 Client bhi: <b>{linked?.name ?? `#${supplier.client_id}`}</b>
-      <button type="button" className="text-slate-500 underline" disabled={busy} onClick={() => { if (confirm("Client se link hata dein? Entries jahan hain wahin rahengi.")) run(() => api(`/suppliers/${supplier.id}/link-client`, { body: { client_id: null } }), "Link hata diya").then((ok) => { if (ok) onDone(); }); }}>hatayen</button></span>
+      <button type="button" className="text-slate-500 underline" disabled={busy} onClick={async () => { if (await askConfirm("Client se link hata dein? Entries jahan hain wahin rahengi.")) run(() => api(`/suppliers/${supplier.id}/link-client`, { body: { client_id: null } }), "Link hata diya").then((ok) => { if (ok) onDone(); }); }}>hatayen</button></span>
   );
   if (!open) return <button type="button" className="btn-secondary min-h-10 text-xs" onClick={() => setOpen(true)}>🔗 Client se jorein</button>;
   return (

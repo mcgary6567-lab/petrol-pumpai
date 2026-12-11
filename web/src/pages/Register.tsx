@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Printer, Download } from "lucide-react";
+import { Printer, FileSpreadsheet } from "lucide-react";
 import { useApi, linkToken } from "../lib/api";
 import { Loading, PageHeader, ErrorBox } from "../components/ui";
 import { dOnly, num } from "../lib/format";
@@ -25,7 +25,7 @@ export default function Register() {
       <div className="print:hidden">
         <PageHeader title="Stock register" subtitle="Daily stock register and monthly return (Explosives / OGRA format), made from sales, tankers and dips"
           actions={<>
-            <a className={`btn-secondary ${station ? "" : "pointer-events-none opacity-50"}`} href={station ? `/api/register.csv?station_id=${station}&${q}&token=${linkToken()}` : undefined}><Download size={15} /> Excel / CSV</a>
+            <a className={`btn-secondary ${station ? "" : "pointer-events-none opacity-50"}`} href={station ? `/api/register.csv?station_id=${station}&${q}&token=${linkToken()}` : undefined}><FileSpreadsheet size={15} /> Excel / CSV</a>
             <button className="btn-primary" onClick={() => printNow()} disabled={!d}><Printer size={15} /> Print</button>
           </>} />
         <div className="card mt-4 flex flex-wrap items-end gap-3 p-3 text-sm">

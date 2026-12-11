@@ -1,7 +1,7 @@
 /** Bypass munafa as an ERP / accounting statement: period filter, KPI strip, month-by-month P&L with totals (tap a month
  *  for its voucher-wise lines), by fuel and by client, the trend chart, print and Excel. Same figures as the books. */
 import { useState } from "react";
-import { Download, Printer } from "lucide-react";
+import { Printer, FileSpreadsheet } from "lucide-react";
 import { useApi } from "../lib/api";
 import { PRODUCTS, dt, num, pkr } from "../lib/format";
 import { Loading } from "./ui";
@@ -47,7 +47,7 @@ export function BypassPnl() {
         <div className="flex flex-wrap items-end gap-3 px-4 py-3">
           <label className="block"><span className="label">Se (mahina)</span><input className="input" type="month" value={from} max={to} onChange={(e) => { setPreset("custom"); setRange([e.target.value || from, to]); setMonth(null); }} /></label>
           <label className="block"><span className="label">Tak (mahina)</span><input className="input" type="month" value={to} min={from} max={ym()} onChange={(e) => { setPreset("custom"); setRange([from, e.target.value || to]); setMonth(null); }} /></label>
-          <div className="ml-auto flex gap-2"><button className="btn-secondary" onClick={() => printNow()}><Printer size={15} /> Print / PDF</button><button className="btn-secondary" onClick={csv}><Download size={15} /> Excel / CSV</button></div>
+          <div className="ml-auto flex gap-2"><button className="btn-secondary" onClick={() => printNow()}><Printer size={15} /> Print / PDF</button><button className="btn-secondary" onClick={csv}><FileSpreadsheet size={15} /> Excel / CSV</button></div>
         </div>
       </div>
 

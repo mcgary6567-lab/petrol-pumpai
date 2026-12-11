@@ -3,6 +3,7 @@ import { ErrorBox, Field, Modal, Pager, usePaged } from "../components/ui";
 import { BackupsPanel } from "../components/BackupsPanel";
 import { MigrationExport } from "../components/MigrationExport";
 import { Integrations } from "../components/BusinessSettings";
+import { askConfirm } from "../components/Ask";
 
 /** Platform owner (super-admin) panel: every pump, activate / suspend, and one-time activation codes. Separate login. */
 const KEY = "pp_platform_token";
@@ -95,7 +96,7 @@ function Panel({ onLogout }: { onLogout: () => void }) {
     try {
       const r = await pfetch(`/platform/tenants/${id}/module`, { module, on });
       // khata off with money still on it: the server lists it first; go ahead only on a second, informed yes
-      if (r?.needs_confirm && confirm(r.message)) await pfetch(`/platform/tenants/${id}/module`, { module, on, force: true });
+      if (r?.needs_confirm && await askConfirm(r.message)) await pfetch(`/platform/tenants/${id}/module`, { module, on, force: true });
       load();
     } catch (e: any) { setErr(e.message); }
   };
@@ -134,12 +135,12 @@ function Panel({ onLogout }: { onLogout: () => void }) {
     <div className="flex flex-wrap gap-1">
       <button className="rounded-lg bg-violet-600 px-2 py-1 text-xs font-semibold text-white" onClick={() => { setMenuFor(null); setPlanFor(t); }}>Plan / Lifetime</button>
       {t.status !== "active" && <button className="rounded-lg bg-emerald-600 px-2 py-1 text-xs font-semibold text-white" onClick={() => act(t.id, "activate")}>Activate</button>}
-      {t.status !== "suspended" && <button className="rounded-lg bg-rose-600 px-2 py-1 text-xs font-semibold text-white" onClick={() => { if (confirm(`${t.name} suspend? Pump band ho jayega.`)) act(t.id, "suspend"); }}>Suspend</button>}
+      {t.status !== "suspended" && <button className="rounded-lg bg-rose-600 px-2 py-1 text-xs font-semibold text-white" onClick={async () => { if (await askConfirm(`${t.name} suspend? Pump band ho jayega.`)) act(t.id, "suspend"); }}>Suspend</button>}
       <button className={`rounded-lg px-2 py-1 text-xs font-semibold ${t.module_wholesale ? "bg-indigo-600 text-white" : "border border-indigo-300 text-indigo-700"}`} title="Wholesale & carriage module (paid add-on)" onClick={() => toggleModule(t.id, !t.module_wholesale)}>Wholesale {t.module_wholesale ? "ON" : "OFF"}</button>
       <button className={`rounded-lg px-2 py-1 text-xs font-semibold ${t.module_investors ? "bg-teal-600 text-white" : "border border-teal-300 text-teal-700"}`} title="Investors module (capital, deals, munafa ka batwara, investor portal)" onClick={() => toggleModule(t.id, !t.module_investors, "investors")}>Investors {t.module_investors ? "ON" : "OFF"}</button>
-      <button className={`rounded-lg px-2 py-1 text-xs font-semibold ${t.module_pos ? "bg-emerald-600 text-white" : "border border-emerald-300 text-emerald-700"}`} title="POS (counter sale) module" onClick={() => { if (!t.module_pos || confirm(`${t.name}: POS band karein? Counter sale ki screen chhup jayegi (data mehfooz rahega).`)) toggleModule(t.id, !t.module_pos, "pos"); }}>POS {t.module_pos ? "ON" : "OFF"}</button>
+      <button className={`rounded-lg px-2 py-1 text-xs font-semibold ${t.module_pos ? "bg-emerald-600 text-white" : "border border-emerald-300 text-emerald-700"}`} title="POS (counter sale) module" onClick={async () => { if (!t.module_pos || await askConfirm(`${t.name}: POS band karein? Counter sale ki screen chhup jayegi (data mehfooz rahega).`)) toggleModule(t.id, !t.module_pos, "pos"); }}>POS {t.module_pos ? "ON" : "OFF"}</button>
       <button className={`rounded-lg px-2 py-1 text-xs font-semibold ${t.module_khata ? "bg-amber-600 text-white" : "border border-amber-300 text-amber-700"}`} title="Customers & khata module (udhaar, coupons, orders, complaints)" onClick={() => toggleModule(t.id, !t.module_khata, "khata")}>Khata {t.module_khata ? "ON" : "OFF"}</button>
-      <button className={`rounded-lg px-2 py-1 text-xs font-semibold ${t.module_tankers ? "bg-sky-600 text-white" : "border border-sky-300 text-sky-700"}`} title="Tanker tracking module (paid add-on): live map, trips, Traccar / GPS device, alerts" onClick={() => { if (!t.module_tankers || confirm(`${t.name}: Tanker tracking band karein? Naqsha, trips aur driver links band ho jayenge (data mehfooz rahega).`)) toggleModule(t.id, !t.module_tankers, "tankers"); }}>Tankers {t.module_tankers ? "ON" : "OFF"}</button>
+      <button className={`rounded-lg px-2 py-1 text-xs font-semibold ${t.module_tankers ? "bg-sky-600 text-white" : "border border-sky-300 text-sky-700"}`} title="Tanker tracking module (paid add-on): live map, trips, Traccar / GPS device, alerts" onClick={async () => { if (!t.module_tankers || await askConfirm(`${t.name}: Tanker tracking band karein? Naqsha, trips aur driver links band ho jayenge (data mehfooz rahega).`)) toggleModule(t.id, !t.module_tankers, "tankers"); }}>Tankers {t.module_tankers ? "ON" : "OFF"}</button>
       <button className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700" title="CEO ka email / phone / password / PIN reset" onClick={() => setResetFor(t)}>CEO login</button>
       <button className="rounded-lg border border-rose-300 px-2 py-1 text-xs font-semibold text-rose-700" title="Pump aur uska poora data delete (pehle backup banta hai)" onClick={() => setDeleteFor(t)}>Delete</button>
     </div>
@@ -353,7 +354,7 @@ function CatalogTab({ tenants }: { tenants: any[] }) {
             <div className="mt-2 flex flex-wrap gap-1">
               <select className="input min-h-9 flex-1" value={fromPump} onChange={(e) => setFromPump(e.target.value)}><option value="">Pump chunein…</option>{tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
               <select className="input min-h-9 w-32" value={pushCat} onChange={(e) => setPushCat(e.target.value)}><option value="">Sab categories</option>{cats.map((c) => <option key={c} value={c}>{c}</option>)}</select>
-              <button className="btn-primary min-h-9" disabled={busy || !fromPump} onClick={() => { const t = tenants.find((x) => String(x.id) === fromPump); if (!confirm(`Catalog ke ${pushCat ? pushCat : "sab"} priced items "${t?.name}" ki shop me dalein?`)) return; act(() => pfetch(`/platform/catalog/to-tenant/${fromPump}`, { category: pushCat || null }), (r) => `${r.pump} (${r.station}): ${r.added} items shop me gaye${r.skipped ? `, ${r.skipped} pehle se the` : ""}${r.unpriced ? `, ${r.unpriced} bina price (skip)` : ""}`); }}>Shop me dalein →</button>
+              <button className="btn-primary min-h-9" disabled={busy || !fromPump} onClick={async () => { const t = tenants.find((x) => String(x.id) === fromPump); if (!await askConfirm(`Catalog ke ${pushCat ? pushCat : "sab"} priced items "${t?.name}" ki shop me dalein?`)) return; act(() => pfetch(`/platform/catalog/to-tenant/${fromPump}`, { category: pushCat || null }), (r) => `${r.pump} (${r.station}): ${r.added} items shop me gaye${r.skipped ? `, ${r.skipped} pehle se the` : ""}${r.unpriced ? `, ${r.unpriced} bina price (skip)` : ""}`); }}>Shop me dalein →</button>
             </div>
             <details className="mt-2 text-xs text-slate-500"><summary className="cursor-pointer">Ulta: pump ki shop ke items master catalog me lana</summary>
               <button className="btn-secondary mt-1 min-h-8 !py-1 !text-xs" disabled={busy || !fromPump} onClick={() => act(() => pfetch(`/platform/catalog/from-tenant/${fromPump}`, {}), (r) => `${r.pump}: ${r.rows} items — ${r.added} naye, ${r.updated} update`)}>← Pump se master me copy</button></details>
@@ -383,7 +384,7 @@ function CatalogTab({ tenants }: { tenants: any[] }) {
               <div className="min-w-0 flex-1"><div className="truncate font-medium">{x.name}</div><div className="text-[11px] text-slate-500">{[x.category, x.brand, x.unit, x.sku].filter(Boolean).join(" · ")} · {x.source ?? "manual"}</div></div>
               <div className="text-right tabular-nums"><div className={x.price ? "" : "text-rose-600"}>{x.price ? `Rs ${fmtN(x.price)}` : "price nahi"}</div>{x.cost ? <div className="text-[11px] text-slate-500">cost {fmtN(x.cost)}</div> : null}</div>
               <button className="rounded-lg border border-slate-200 px-2 py-1 text-xs" onClick={() => setEdit({ ...x })}>Edit</button>
-              <button className="rounded-lg border border-rose-200 px-2 py-1 text-xs text-rose-700" onClick={() => { if (confirm(`${x.name} catalog se hatayein? (pumps ki shops par asar nahi)`)) act(() => pfetch(`/platform/catalog/${x.id}`, undefined, "DELETE"), () => "Hata diya"); }}>✕</button>
+              <button className="rounded-lg border border-rose-200 px-2 py-1 text-xs text-rose-700" onClick={async () => { if (await askConfirm(`${x.name} catalog se hatayein? (pumps ki shops par asar nahi)`)) act(() => pfetch(`/platform/catalog/${x.id}`, undefined, "DELETE"), () => "Hata diya"); }}>✕</button>
             </li>
           ))}
           {items && shown.length === 0 && <li className="p-6 text-center text-sm text-slate-500">Kuch nahi mila</li>}
@@ -527,7 +528,7 @@ function ServerTab() {
         <div className="mb-2 flex flex-wrap items-center gap-2">
           {(["all", "error", "warn"] as const).map((l) => <button key={l} onClick={() => setLevel(l)} className={`rounded-full px-3 py-1 text-xs font-semibold ${level === l ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}>{l === "all" ? "Sab" : l === "error" ? "Errors" : "Warnings (slow)"}</button>)}
           <span className="text-xs text-slate-500">{logs.length} rows (aakhri 1,000 rakhe jate hain; restart par bhi rehte hain)</span>
-          <button className="ml-auto rounded-lg border border-rose-300 px-2 py-1 text-xs font-semibold text-rose-700" disabled={busy || !logs.length} onClick={async () => { if (!confirm("Poora error log saaf karein?")) return; setBusy(true); try { await pfetch("/platform/server/logs/clear", {}); await load(); } finally { setBusy(false); } }}>Clear</button>
+          <button className="ml-auto rounded-lg border border-rose-300 px-2 py-1 text-xs font-semibold text-rose-700" disabled={busy || !logs.length} onClick={async () => { if (!await askConfirm("Poora error log saaf karein?")) return; setBusy(true); try { await pfetch("/platform/server/logs/clear", {}); await load(); } finally { setBusy(false); } }}>Clear</button>
         </div>
         {logs.length === 0 ? <div className="text-sm text-emerald-700">Koi error nahi 🎉</div> : (
           <ul className="divide-y divide-slate-100 text-sm">

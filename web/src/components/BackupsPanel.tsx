@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { useAction } from "./ui";
+import { askConfirm, askText, tell } from "./Ask";
 
 export type Req = (path: string, init?: { method?: string; body?: unknown }) => Promise<any>;
 
@@ -24,9 +25,9 @@ export function BackupsPanel({ request, base, downloadUrl, canRestart = false, t
         <li key={b.name} className="flex flex-wrap items-center gap-2 py-1.5">
           <span className="flex-1 font-mono text-xs">{b.name}</span><span className="text-xs text-slate-500">{Math.round(b.bytes / 1024).toLocaleString()} KB</span>
           <a className="btn-secondary !py-1 text-xs" href={downloadUrl(b.name)}>Download</a>
-          <button className="btn-secondary !py-1 text-xs" title="Password se encrypt kar ke download (safe off-site copy)" onClick={() => {
-            const pass = prompt("Backup encrypt karne ke liye password (kam az kam 8 characters). Ise sambhaal kar rakhein — bhoolne par backup khul nahi sakta:") ?? "";
-            if (pass.length < 8) { if (pass) alert("Password kam az kam 8 characters ka hona chahiye."); return; }
+          <button className="btn-secondary !py-1 text-xs" title="Password se encrypt kar ke download (safe off-site copy)" onClick={async () => {
+            const pass = await askText("Backup encrypt karne ke liye password (kam az kam 8 characters). Ise sambhaal kar rakhein — bhoolne par backup khul nahi sakta:") ?? "";
+            if (pass.length < 8) { if (pass) tell("Password kam az kam 8 characters ka hona chahiye."); return; }
             // the password is POSTed for a one-time ticket — it never goes into a link (links end up in logs / history)
             run(() => request(`${base}/${b.name}/enc-ticket`, { body: { pass } })).then((r: any) => {
               if (!r?.ticket) return;
@@ -35,7 +36,7 @@ export function BackupsPanel({ request, base, downloadUrl, canRestart = false, t
               const a = document.createElement("a"); a.href = `${p}/enc?${q ? q + "&" : ""}ticket=${encodeURIComponent(r.ticket)}`; a.download = `${b.name}.enc`; document.body.appendChild(a); a.click(); a.remove();
             });
           }}>🔒 Encrypted</button>
-          <button className="btn-secondary !py-1 text-xs" onClick={() => confirm(`Restore ${b.name}? Today's data is backed up first; the restore finishes when the app restarts.`) && run(() => request(`${base}/${b.name}/restore`, { body: {} }), (r: any) => r.message).then(reload)}>Restore</button>
+          <button className="btn-secondary !py-1 text-xs" onClick={async () => await askConfirm(`Restore ${b.name}? Today's data is backed up first; the restore finishes when the app restarts.`) && run(() => request(`${base}/${b.name}/restore`, { body: {} }), (r: any) => r.message).then(reload)}>Restore</button>
         </li>
       ))}{!data.backups.length && <li className="py-2 text-slate-500">No backups yet — the first one is made tonight.</li>}</ul>
       <p className="mt-2 text-xs text-slate-500">Tip: download a backup every week and keep it on another computer or USB, or set BACKUP_DIR to a cloud-synced folder. 🔒 Encrypted copy ko kisi bhi computer par kholne ke liye: <code className="font-mono">openssl enc -d -aes-256-cbc -pbkdf2 -md sha256 -in file.enc -out backup.db -k 'password'</code></p>
@@ -62,7 +63,7 @@ function CloudBackups({ cloud, reload, request, base }: { cloud: any; reload: ()
       {p === "dropbox" && <button className="btn-secondary !py-1 text-xs" disabled={busy} onClick={() => run(() => request(`${base}/cloud/dropbox/diagnose`, { body: {} }), (r: any) => r.verdict).then((r: any) => { if (r) setDiag(r); })}>Diagnose</button>}
       <button className="btn-secondary !py-1 text-xs" disabled={busy} onClick={() => run(() => request(`${base}/cloud/${p}/push`, { body: {} }), (r: any) => r.result.message).then(reload)}>Send latest backup now</button>
       <button className="btn-secondary !py-1 text-xs" disabled={busy} onClick={() => run(() => request(`${base}/cloud/${p}/check`, { body: {} }), (r: any) => `Connected · ${r.folder ?? r.account ?? "ok"}`)}>Check connection</button>
-      <button className="btn-secondary !py-1 text-xs text-red-600" disabled={busy} onClick={() => confirm("Disconnect? Backups stay where they are; new ones will not be sent here.") && run(() => request(`${base}/cloud/${p}`, { method: "DELETE" }), "Disconnected").then(reload)}>Disconnect</button>
+      <button className="btn-secondary !py-1 text-xs text-red-600" disabled={busy} onClick={async () => await askConfirm("Disconnect? Backups stay where they are; new ones will not be sent here.") && run(() => request(`${base}/cloud/${p}`, { method: "DELETE" }), "Disconnected").then(reload)}>Disconnect</button>
     </div>
   );
   return (

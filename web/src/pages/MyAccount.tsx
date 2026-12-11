@@ -7,6 +7,7 @@ import { LedgerList } from "./Staff";
 import { Leaderboard } from "./Team";
 import { SlipsList } from "../components/StaffExtras";
 import { LiveSelfie } from "../components/LiveSelfie";
+import { askConfirm } from "../components/Ask";
 
 const Ur = ({ children }: { children: React.ReactNode }) => <span lang="ur" dir="rtl" className="font-urdu">{children}</span>;
 export const DAY_STATUS: Record<string, { label: string; cls: string }> = {
@@ -103,7 +104,7 @@ function MyDevices() {
       <div className="mb-2 flex items-center justify-between">
         <div className="font-semibold">My devices · <Ur>میرے ڈیوائس</Ur></div>
         {others > 0 && <button className="btn-secondary min-h-8 !px-2 !py-1 !text-xs !text-rose-700" disabled={busy}
-          onClick={() => { if (confirm(`Baaqi ${others} device se sign out karein? Yeh wala device chalta rahega.`)) run(() => api("/security/my-sessions/logout-others", { body: {} }), "Baaqi devices sign out ho gaye").then(() => reload()); }}>
+          onClick={async () => { if (await askConfirm(`Baaqi ${others} device se sign out karein? Yeh wala device chalta rahega.`)) run(() => api("/security/my-sessions/logout-others", { body: {} }), "Baaqi devices sign out ho gaye").then(() => reload()); }}>
           <LogOut size={13} /> Sign out other devices</button>}
       </div>
       <ul className="divide-y divide-slate-100 text-sm">

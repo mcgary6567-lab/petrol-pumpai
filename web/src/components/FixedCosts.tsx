@@ -6,6 +6,7 @@ import { pkr } from "../lib/format";
 import { useAuth } from "../App";
 import { labelMap, useLookups } from "../lib/lookups";
 import { PhotoButton, PhotoThumb } from "./Capture";
+import { askConfirm } from "./Ask";
 
 const thisMonth = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 7);
 // utility bill kinds come from Settings → Lists
@@ -34,7 +35,7 @@ export function FixedCosts({ categories, stations, onClose }: { categories: any[
                 <span className="font-semibold tabular-nums">{pkr(x.amount)}</span>
                 {can("expenses.approve") && <>
                   <button className="text-xs text-brand-600 underline" onClick={() => run(() => api(`/recurring-expenses/${x.id}`, { method: "PATCH", body: { active: !x.active } }), x.active ? "Paused" : "Started").then(rec.reload)}>{x.active ? "Pause" : "Start"}</button>
-                  <button aria-label="Delete" className="text-slate-400 hover:text-red-600" onClick={() => confirm("Delete this monthly expense?") && run(() => api(`/recurring-expenses/${x.id}`, { method: "DELETE" }), "Deleted").then(rec.reload)}><Trash2 size={14} /></button>
+                  <button aria-label="Delete" className="text-slate-400 hover:text-red-600" onClick={async () => await askConfirm("Delete this monthly expense?") && run(() => api(`/recurring-expenses/${x.id}`, { method: "DELETE" }), "Deleted").then(rec.reload)}><Trash2 size={14} /></button>
                 </>}
               </li>
             ))}

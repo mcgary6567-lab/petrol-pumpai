@@ -9,6 +9,7 @@ import { PrintListButton } from "../components/PrintList";
 import { Ur } from "../components/VoiceShell";
 import { dOnly, pkr, num, dt, PRODUCTS, activeProducts } from "../lib/format";
 import { Plus, Pencil, Trash2, ArrowDownCircle, ArrowUpCircle, Fuel, CheckCircle2, Ban, ChevronLeft, Power, BookOpen, Percent, ArrowLeftRight, Search, X } from "lucide-react";
+import { askConfirm } from "../components/Ask";
 
 /**
  * CEO-only: investors. They give money; we buy fuel with it in "deals"; when a deal is sold its profit (or loss) is split
@@ -123,7 +124,7 @@ function InvestorForm({ i, onClose, onDone }: { i: any; onClose: () => void; onD
   const set = (k: keyof typeof f) => (e: any) => setF({ ...f, [k]: e.target.value });
   const pct = Number(f.our_pct);
   const save = () => run(() => api(i.id ? `/investors/${i.id}` : "/investors", { method: i.id ? "PATCH" : "POST", body: { ...f, our_pct: pct, profit_pct: f.profit_mode === "fixed" && f.profit_pct !== "" ? Number(f.profit_pct) : null } }), i.id ? "Investor update ho gaya" : "Investor add ho gaya").then((r) => { if (r) { onDone(); onClose(); } });
-  const del = () => { if (confirm(`${i.name} ko delete karein? (sirf tab hota hai jab koi entry na ho)`)) run(() => api(`/investors/${i.id}`, { method: "DELETE" }), "Delete ho gaya").then((r) => { if (r) { onDone(); onClose(); } }); };
+  const del = async () => { if (await askConfirm(`${i.name} ko delete karein? (sirf tab hota hai jab koi entry na ho)`)) run(() => api(`/investors/${i.id}`, { method: "DELETE" }), "Delete ho gaya").then((r) => { if (r) { onDone(); onClose(); } }); };
   return (
     <Modal open wide title={i.id ? `Edit — ${i.name}` : "Naya investor · نیا سرمایہ کار"} onClose={onClose}>
       <div className="grid gap-3 sm:grid-cols-2">

@@ -115,7 +115,7 @@ export function DayFeed({ title = "Aaj ki saari entries", scope = "all" }: { tit
           )}
           {data && <button type="button" className="btn-secondary !text-emerald-700" onClick={() => shareWhatsApp(title, data)} title="Is report ka khulasa WhatsApp par bhejein"><MessageCircle size={15} /> WhatsApp</button>}
           {data && <PrintListButton title={`Day Book — ${title}`} subtitle={`${data.is_today ? "aaj (abhi tak)" : data.date}${data.from !== data.to ? ` · ${data.from} → ${data.to}` : ""}`} rows={[...rows].reverse()} label="Report / Print"
-            note={`Debit (gaya / supply di) ${pkr(sumDrCr(rows, "dr"))} · Credit (aaya / udhaar maal) ${pkr(sumDrCr(rows, "cr"))} · Farq ${farq(sumDrCr(rows, "dr") - sumDrCr(rows, "cr"))} · ${rows.length} entries`}
+            note={`Debit (gaya / supply di) ${pkr(sumDrCr(rows, "dr"))} · Credit (aaya / udhaar maal) ${pkr(sumDrCr(rows, "cr"))} · Farq ${farq(sumDrCr(rows, "dr") - sumDrCr(rows, "cr"))} · ${rows.length} entries${rows.some((r: any) => !sideOf(r) && r.amount) ? " · (bracket) wali raqam sirf record ke liye hai — woh pehle hi sale me gin li gayi, is liye total me nahi judti" : ""}`}
             columns={(() => { const bal = running(rows); return [
               { label: "Waqt", v: (r: any) => when(r.at, data.from !== data.to) },
               { label: "Voucher", v: (r: any) => KIND[r.kind]?.en ?? r.kind, sub: (r: any) => r.ref ?? null },
@@ -125,7 +125,7 @@ export function DayFeed({ title = "Aaj ki saari entries", scope = "all" }: { tit
                 { label: "Rate", r: true, v: (r: any) => (r.rate ? num(r.rate, 2) : "") },
               ] : []),
               { label: "Debit", r: true, v: (r: any) => (sideOf(r) === "dr" ? num(r.amount) : ""), tone: () => "neg" as const, total: (rs: any[]) => num(sumDrCr(rs, "dr")), totalTone: "neg" as const },
-              { label: "Credit", r: true, v: (r: any) => (sideOf(r) === "cr" ? num(r.amount) : ""), tone: () => "pos" as const, total: (rs: any[]) => num(sumDrCr(rs, "cr")), totalTone: "pos" as const },
+              { label: "Credit", r: true, v: (r: any) => (sideOf(r) === "cr" ? num(r.amount) : !sideOf(r) && r.amount ? `(${num(r.amount)})` : ""), tone: () => "pos" as const, total: (rs: any[]) => num(sumDrCr(rs, "cr")), totalTone: "pos" as const },
               { label: "Balance (Dr − Cr)", r: true, v: (r: any) => farq(bal.get(r.id) ?? 0), total: (rs: any[]) => farq(sumDrCr(rs, "dr") - sumDrCr(rs, "cr")) },
             ]; })()} />}
         </div>
@@ -225,6 +225,7 @@ export function DayFeed({ title = "Aaj ki saari entries", scope = "all" }: { tit
             {!rows.length && <li className="p-4 text-center text-sm text-slate-500">{q ? "Kuch nahi mila" : "Is din koi entry nahi"}</li>}
           </ul>
           <div className="pt-2"><Pager {...paged} /></div>
+          {rows.some((r: any) => !sideOf(r) && r.amount) && <p className="mt-1 text-[11px] text-slate-500">(Bracket) wali raqam sirf record ke liye hai — woh pehle hi sale me gin li gayi, is liye total me dobara nahi judti.</p>}
           <p className="mt-1 text-[11px] text-slate-400">Debit = paisa gaya / maal supply di · Credit = paisa aaya / udhaar maal aaya · Sirf dekhne ke liye — {num(data.totals.count)} entries. {scope === "pos" ? "Sirf POS ki sale aur kharch entries." : scope === "cashier" ? "Sirf cashier counter ki receive/pay entries." : scope === "supplier" ? "Sirf supplier ki supply, bill aur payment entries." : scope === "wholesale" ? "Wholesale officer ki entries — Debit: clients ko supply di + supplier ko payment; Credit: supplier se udhaar maal + client payment / wapsi." : "Sale = pump + khata + wholesale; counter receive/pay, khata, supply sab yahan."}</p>
         </>
       )}

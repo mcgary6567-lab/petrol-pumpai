@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { Field, Loading, PageHeader, useAction } from "../components/ui";
 import { invalidateLookups, type LookupEntry, type LookupField } from "../lib/lookups";
 import { loadProducts } from "../lib/format";
+import { askConfirm } from "../components/Ask";
 
 /**
  * Settings → Lists: the owner adds, renames, reorders, switches off or deletes the entries every
@@ -87,7 +88,7 @@ function FuelRow({ p, onChanged }: { p: any; onChanged: () => Promise<void> }) {
       <span className="ml-auto flex flex-wrap gap-1 self-center">
         {dirty && <button className="btn-primary min-h-9 !px-3 !py-1 text-xs sm:min-h-0" disabled={busy} onClick={() => run(() => api(`/products/${p.id}`, { method: "PATCH", body: { name: f.name, short: f.short || undefined, colour: f.colour, ur: f.ur || undefined } }), "Saved").then(onChanged)}>Save</button>}
         <button className={small} disabled={busy} onClick={() => run(() => api(`/products/${p.id}`, { method: "PATCH", body: { active: !p.active } }), p.active ? "Hidden" : "Shown").then(onChanged)}>{p.active ? "Hide" : "Show"}</button>
-        <button className={`${small} !text-rose-700`} disabled={busy} onClick={() => confirm(`Delete "${p.name}"? Only possible if nothing uses it.`) && run(() => api(`/products/${p.id}`, { method: "DELETE" }), "Deleted").then(onChanged)}><Trash2 size={14} /></button>
+        <button className={`${small} !text-rose-700`} disabled={busy} onClick={async () => await askConfirm(`Delete "${p.name}"? Only possible if nothing uses it.`) && run(() => api(`/products/${p.id}`, { method: "DELETE" }), "Deleted").then(onChanged)}><Trash2 size={14} /></button>
       </span>
     </div>
   );
@@ -122,7 +123,7 @@ function Row({ e, fields, first, last, onChanged }: { e: LookupEntry; fields: Lo
       <span className="ml-auto flex flex-wrap gap-1">
         {dirty && <button className="btn-primary min-h-9 !px-3 !py-1 text-xs sm:min-h-0" disabled={busy} onClick={() => run(() => api(`/lookups/${e.id}`, { method: "PATCH", body: { label, extra } }), "Saved").then(onChanged)}>Save</button>}
         <button className={small} disabled={busy} onClick={() => run(() => api(`/lookups/${e.id}`, { method: "PATCH", body: { active: !e.active } }), e.active ? "Switched off" : "Switched on").then(onChanged)}>{e.active ? "Switch off" : "Switch on"}</button>
-        <button className={`${small} !text-rose-700`} disabled={busy} aria-label="Delete" onClick={() => confirm(`Delete "${e.label}"? Only possible if nothing uses it.`) && run(() => api(`/lookups/${e.id}`, { method: "DELETE" }), "Deleted").then(onChanged)}><Trash2 size={14} /></button>
+        <button className={`${small} !text-rose-700`} disabled={busy} aria-label="Delete" onClick={async () => await askConfirm(`Delete "${e.label}"? Only possible if nothing uses it.`) && run(() => api(`/lookups/${e.id}`, { method: "DELETE" }), "Deleted").then(onChanged)}><Trash2 size={14} /></button>
       </span>
     </div>
   );

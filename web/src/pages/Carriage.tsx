@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FullEditEntry } from "../components/FullEdit";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Plus, Search, Truck, Send, ArrowLeft, Ban, Pencil, HandCoins, Download, Printer } from "lucide-react";
+import { Plus, Search, Truck, Send, ArrowLeft, Ban, Pencil, HandCoins, Printer, FileSpreadsheet } from "lucide-react";
 import { ImportExport } from "../components/ImportExport";
 import { PrintListButton } from "../components/PrintList";
 import { PartyAdmin } from "../components/PartyAdmin";
@@ -167,7 +167,7 @@ function ThekedarDetail({ id }: { id: number }) {
           <h2 className="col-span-2 mr-auto font-semibold">Statement · <Ur>کھاتہ</Ur></h2>
           <Field label="From"><input className="input" type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></Field>
           <Field label="To"><input className="input" type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
-          <a className="btn-secondary" href={csvUrl}><Download size={15} /> Excel / CSV</a>
+          <a className="btn-secondary" href={csvUrl}><FileSpreadsheet size={15} /> Excel / CSV</a>
           <WhatsAppDoc kind="carriage" id={Number(id)} from={range.from || undefined} to={range.to || undefined} />
           <button className="btn-secondary" onClick={() => printNow()}><Printer size={15} /> Print</button>
         </div>

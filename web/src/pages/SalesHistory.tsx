@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Download } from "lucide-react";
+import { FileSpreadsheet } from "lucide-react";
 import { useApi } from "../lib/api";
 import { IdTag, Empty, ListTools, Loading, Pager, PageHeader, useListFilter, usePaged } from "../components/ui";
 import { Ur } from "../components/VoiceShell";
@@ -38,7 +38,7 @@ export default function SalesHistory() {
   return (
     <div className="space-y-4">
       <PageHeader title="Sales history · سیل کی تاریخ" subtitle="Har fuel sale — customer, gaari number, slip ya salesman se dhoondein; date range, method aur product ke hisaab se."
-        actions={<button className="btn-secondary" onClick={csv} disabled={!rows.length}><Download size={15} /> CSV</button>} />
+        actions={<button className="btn-secondary" onClick={csv} disabled={!rows.length}><FileSpreadsheet size={15} /> CSV</button>} />
       <ListTools q={q} onQ={setQ} placeholder="Customer, gaari no, slip, salesman, amount…" from={from} to={to} onFrom={setFrom} onTo={setTo}
         chips={[{ k: "all", label: "All" }, ...methods.map((m) => ({ k: m, label: m }))]} chip={method} onChip={setMethod}
         shown={rows.length} total={data?.rows?.length}

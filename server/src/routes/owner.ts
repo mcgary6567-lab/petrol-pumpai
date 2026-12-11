@@ -37,7 +37,7 @@ owner.get("/owner/overview", requirePerm("reports.view"), h((req) => {
   const chqOut = get("SELECT COUNT(*) n, COALESCE(SUM(amount),0) v FROM cheques WHERE tenant_id=? AND direction='out' AND status='issued'", t)!;
   const money = {
     office_cash: cash.cash_in_hand, last_count: cash.last_count,
-    with_salesmen: ws.total, open_shifts: ws.open_shifts,
+    with_salesmen: ws.total, open_shifts: ws.open_shifts, with_salesmen_parts: ws.parts, handover_mode: ws.handover_mode,
     banks: banks.total, accounts: banks.accounts.filter((a) => a.active).map((a) => ({ id: a.id, bank: a.bank, name: a.name, balance: a.balance })),
     total: round2(cash.cash_in_hand + ws.total + banks.total),
     cheques_in: { n: chqIn.n, amount: round2(chqIn.v) },

@@ -5,6 +5,7 @@ import { api, useApi } from "../lib/api";
 import { PageHeader, Loading, Empty, useToast, useAction } from "../components/ui";
 import { LiveSelfie } from "../components/LiveSelfie";
 import { useAuth } from "../App";
+import { askConfirm, askText } from "../components/Ask";
 
 const Ur = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => <span lang="ur" dir="rtl" className={`font-urdu ${className}`}>{children}</span>;
 const ROLE: Record<string, string> = { salesman: "Salesman", manager: "Manager", wholesale: "Wholesale", cashier: "Cashier", staff: "Staff" };
@@ -24,7 +25,7 @@ export default function Kiosk() {
   const { busy, run } = useAction();
   // CEO only: check-in / out without a selfie (office, phone call, camera not working) — saved as "manual" with the reason
   const noSelfie = async (u: any, kind: "in" | "out") => {
-    const note = window.prompt(`${u.name} — ${kind === "in" ? "check in" : "check out"} bina selfie.\nWajah (khaali chhor sakte hain):`, "");
+    const note = await askText(`${u.name} — ${kind === "in" ? "check in" : "check out"} bina selfie.\nWajah (khaali chhor sakte hain):`, "");
     if (note === null) return;
     if (await run(() => api("/attendance/kiosk/manual", { body: { user_id: u.id, kind, note: note.trim() || null } }), kind === "in" ? `${u.name} ki haaziri lag gayi · حاضری` : `${u.name} check-out ho gaya · چھٹی`)) reload();
   };
@@ -84,10 +85,10 @@ function QrAttendance() {
   const { busy, run } = useAction();
   useEffect(() => { if (data?.url) QRCode.toDataURL(data.url, { margin: 1, width: 300 }).then(setSrc); }, [data?.url]);
   const newCode = (id: number) => run(() => api(`/attendance/workers/${id}/code`, { body: {} }), "Naya code ban gaya").then(reload);
-  const rotate = () => { if (!confirm("Naya QR banayein? Purana chaspa kiya hua QR foran band ho jayega — naya print karna hoga.")) return; run(() => api("/attendance/qr/rotate", { body: {} }), "Naya QR ban gaya — ab print karein").then(reload); };
+  const rotate = async () => { if (!await askConfirm("Naya QR banayein? Purana chaspa kiya hua QR foran band ho jayega — naya print karna hoga.")) return; run(() => api("/attendance/qr/rotate", { body: {} }), "Naya QR ban gaya — ab print karein").then(reload); };
   const [faceFor, setFaceFor] = useState<number | null>(null);
   const enrollFace = async (id: number, p: { photo_id: number }) => { setFaceFor(null); await run(() => api(`/attendance/workers/${id}/face`, { body: { photo_id: p.photo_id } }), "Chehra save ho gaya"); reload(); };
-  const clearFace = (id: number) => { if (confirm("Is bande ka saved chehra hata dein?")) run(() => api(`/attendance/workers/${id}/face`, { body: { photo_id: null } }), "Chehra hata diya").then(reload); };
+  const clearFace = async (id: number) => { if (await askConfirm("Is bande ka saved chehra hata dein?")) run(() => api(`/attendance/workers/${id}/face`, { body: { photo_id: null } }), "Chehra hata diya").then(reload); };
   const print = () => {
     const w = window.open("", "_blank"); if (!w || !src) return;
     const esc = (x: string) => x.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);

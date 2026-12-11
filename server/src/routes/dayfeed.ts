@@ -67,7 +67,10 @@ dayfeed.get("/day-feed", requireAny("dashboard.view", "cashier.desk", "reports.v
       sh.opened_at FROM shifts sh JOIN stations s ON s.id=sh.station_id WHERE s.tenant_id=? AND sh.status='closed' AND COALESCE(sh.handed_at, sh.closed_at) >= ? AND COALESCE(sh.handed_at, sh.closed_at) < ?
       AND COALESCE(sh.handed_amount, sh.cash_actual, 0) > 0`, ...P))
     rows.push({ id: `shc-${sh.id}`, at: sh.at, kind: "shift_cash", who: sh.handed_to ?? null, party: sh.attendant ?? null,
-      label: `Shift #${sh.id} ka cash jama (${sh.st}) — sales ${String(sh.opened_at) < from ? "pichle din" : "is din"} gin li gayin`, amount: round2(sh.amount), dir: "neutral", ref: `shift:${sh.id}` });
+      // on the cashier's own list there are no sale rows, so this cash IS money the counter received (Credit); on the
+      // whole-pump list the sales are already there, so it stays neutral and is never counted twice
+      label: scope === "cashier" ? `Shift #${sh.id} ka cash cashier ko mila (${sh.st})` : `Shift #${sh.id} ka cash jama (${sh.st}) — sales ${String(sh.opened_at) < from ? "pichle din" : "is din"} gin li gayin`,
+      amount: round2(sh.amount), dir: scope === "cashier" ? "in" : "neutral", ref: `shift:${sh.id}` });
   // manual khata charges / payments that are NOT a sale and NOT mirrored by a cashier voucher (so nothing shows twice)
   if (scope === "all") for (const k of all(`SELECT k.id, k.created_at, k.type, k.amount, k.ref, k.note, c.name cust FROM khata_ledger k JOIN customers c ON c.id=k.customer_id
      WHERE c.tenant_id=? AND k.created_at>=? AND k.created_at<? AND k.ref NOT LIKE 'SALE-%' AND k.ref NOT LIKE 'SHOP-%' AND k.ref NOT LIKE 'LATE-%'

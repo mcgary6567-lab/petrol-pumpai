@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Camera, Check, ChevronDown, Copy, Download, FileSpreadsheet, Fuel, Pencil, Plus, Printer, Ruler, Search, Trash2, Upload, WandSparkles, X } from "lucide-react";
+import { Camera, Check, ChevronDown, Copy, FileSpreadsheet, Fuel, Pencil, Plus, Printer, Ruler, Search, Trash2, Upload, WandSparkles, X } from "lucide-react";
 import { api, linkToken, useApi } from "../lib/api";
 import { Badge, Empty, Field, Loading, Modal, PageHeader, useAction, useToast } from "../components/ui";
 import { resizeImage } from "../components/Capture";
 import { Ur } from "../components/VoiceShell";
 import { PRODUCTS, PRODUCT_COLORS, PRODUCT_UR, num } from "../lib/format";
 import { printNow } from "../lib/printNow";
+import { askConfirm, askText } from "../components/Ask";
 
 type Row = { depth_mm: number; litres: number };
 type Chart = { id: number; name: string; product: string | null; capacity_l: number | null; length_mm: number | null; diameter_mm: number | null; source: string | null; notes: string | null; template_key: string | null; rows: number; min_mm: number; max_mm: number; max_l: number; updated_at: string; updated_by: string | null; tanks: { id: number; name: string; product: string; station: string }[] };
@@ -126,26 +127,26 @@ function Editor({ id, tanks, onChanged, onDeleted }: { id: number; tanks: any[];
   };
   const save = async () => {
     const clean = rows.filter((r) => Number.isFinite(r.depth_mm) && Number.isFinite(r.litres));
-    if (clean.length !== rows.length && !confirm(`${rows.length - clean.length} row(s) have an empty depth or litres and will be dropped. Save anyway?`)) return;
+    if (clean.length !== rows.length && !await askConfirm(`${rows.length - clean.length} row(s) have an empty depth or litres and will be dropped. Save anyway?`)) return;
     const body = { ...meta, product: meta.product || null, capacity_l: meta.capacity_l === "" ? null : Number(meta.capacity_l), length_mm: meta.length_mm === "" ? null : Number(meta.length_mm), diameter_mm: meta.diameter_mm === "" ? null : Number(meta.diameter_mm), source: meta.source || null, notes: meta.notes || null, rows: clean };
     const r = await run(() => api(`/dip-charts/${id}`, { method: "PUT", body }), (x: any) => `Saved: ${num(x.rows.length)} rows, full = ${num(x.max_l)} L`);
     if (r) { setC(r); setRows(r.rows); setDirty(false); setCheck(null); onChanged(); }
   };
   const fill = async () => {
-    const s = prompt("Fill the chart every how many mm? (straight line between the rows you have)", "5");
+    const s = await askText("Fill the chart every how many mm? (straight line between the rows you have)", "5");
     if (!s) return;
-    if (dirty && !confirm("Unsaved edits will be lost. Continue?")) return;
+    if (dirty && !await askConfirm("Unsaved edits will be lost. Continue?")) return;
     const r = await run(() => api(`/dip-charts/${id}/fill`, { body: { step_mm: Number(s) } }), (x: any) => `Chart now has ${num(x.rows)} rows`);
     if (r) { load(); onChanged(); }
   };
   const copy = async () => {
-    const name = prompt("Name for the copy", `${c.name} (copy)`);
+    const name = await askText("Name for the copy", `${c.name} (copy)`);
     if (!name) return;
     const r = await run(() => api(`/dip-charts/${id}/copy`, { body: { name } }), "Copied");
     if (r) onChanged();
   };
   const remove = async () => {
-    if (!confirm(`Delete "${c.name}" with all ${num(rows.length)} rows? Tanks using it will have no chart.`)) return;
+    if (!await askConfirm(`Delete "${c.name}" with all ${num(rows.length)} rows? Tanks using it will have no chart.`)) return;
     const r = await run(() => api(`/dip-charts/${id}?force=1`, { method: "DELETE" }), "Chart deleted");
     if (r) onDeleted();
   };
@@ -181,7 +182,7 @@ function Editor({ id, tanks, onChanged, onDeleted }: { id: number; tanks: any[];
           </div>
           <div className="flex flex-wrap gap-2 print:hidden">
             <button className="btn-primary min-h-11" onClick={() => setAssign(true)}><Fuel size={16} /> Tank chunein ({c.tanks.length})</button>
-            <a className="btn-secondary min-h-11" href={`/api/dip-charts/${id}/export.csv?token=${linkToken()}`} title="Excel / CSV"><Download size={16} /> Excel</a>
+            <a className="btn-secondary min-h-11" href={`/api/dip-charts/${id}/export.csv?token=${linkToken()}`} title="Excel / CSV"><FileSpreadsheet size={16} /> Excel</a>
             <button className="btn-secondary min-h-11" onClick={() => printNow()} title="Print"><Printer size={16} /> Print</button>
             <button className="btn-secondary min-h-11" onClick={copy} disabled={busy} title="Is chart ki copy banayein"><Copy size={16} /> Copy</button>
             <button className="btn-secondary min-h-11 text-red-600" onClick={remove} disabled={busy} title="Chart delete karein" aria-label="Delete chart"><Trash2 size={16} /></button>

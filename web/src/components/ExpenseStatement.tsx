@@ -1,7 +1,7 @@
 /** Expenses statement (ERP / bank style): pick a range and categories, see every expense grouped by category with a running
  *  total, each category's subtotal and the grand total. Print / PDF, Excel and a WhatsApp summary to the owner. */
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Download, Printer, Search, Send, X } from "lucide-react";
+import { Check, ChevronDown, Printer, Search, Send, X, FileSpreadsheet } from "lucide-react";
 import { api, linkToken, useApi } from "../lib/api";
 import { Empty, Field, Loading, Stat, useAction } from "./ui";
 import { d, newestFirst, pkr } from "../lib/format";
@@ -112,7 +112,7 @@ export function ExpenseStatement({ categories, stations, onVoucher }: { categori
 
           <div className="flex flex-wrap gap-2 print:hidden">
             <button className="btn-secondary" onClick={() => printNow()}><Printer size={15} /> Print / PDF</button>
-            <a className="btn-secondary" href={`/api/expenses/statement.csv?${qs}&token=${linkToken()}`}><Download size={15} /> Excel / CSV</a>
+            <a className="btn-secondary" href={`/api/expenses/statement.csv?${qs}&token=${linkToken()}`}><FileSpreadsheet size={15} /> Excel / CSV</a>
             <button className="btn-secondary" disabled={busy} onClick={() => run(() => api("/expenses/statement/whatsapp", { body: params }), "Khulasa owner ko WhatsApp par bhej diya")}><Send size={15} /> WhatsApp khulasa</button>
           </div>
 

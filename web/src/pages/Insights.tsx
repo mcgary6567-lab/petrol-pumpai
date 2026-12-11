@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Download, Upload } from "lucide-react";
+import { Upload, FileSpreadsheet } from "lucide-react";
 import { api, linkToken, useApi } from "../lib/api";
 import { Badge, Empty, Field, Loading, PageHeader, Stat, useAction } from "../components/ui";
 import { dt, num, pkr } from "../lib/format";
@@ -120,7 +120,7 @@ function PL() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-2">
         <Field label="Month"><input className="input" type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></Field>
-        <a className="btn-secondary" href={`/api/analysis/pl.csv?month=${month}&token=${linkToken()}`}><Download size={15} /> Excel</a>
+        <a className="btn-secondary" href={`/api/analysis/pl.csv?month=${month}&token=${linkToken()}`}><FileSpreadsheet size={15} /> Excel</a>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Stat label="Income" value={pkr(p.income.total)} tone="blue" />

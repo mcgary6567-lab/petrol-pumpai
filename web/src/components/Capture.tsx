@@ -5,6 +5,7 @@ import { api, linkToken } from "../lib/api";
 import { enhanceImage } from "../lib/enhance";
 import { useAuth } from "../App";
 import { Modal, useToast } from "./ui";
+import { askConfirm } from "./Ask";
 
 /** Document kinds get straightened + margin-trimmed; camera selfies / meters only get brightened. */
 const DOC_KINDS = new Set(["invoice", "receipt", "bill", "slip", "proof"]);
@@ -55,7 +56,7 @@ export function LightboxHost() {
   const id = req.ids[i];
   const many = req.ids.length > 1;
   const del = async () => {
-    if (busy || !confirm("Delete this photo for everyone? This cannot be undone. · تصویر مستقل طور پر حذف کریں؟")) return;
+    if (busy || !await askConfirm("Delete this photo for everyone? This cannot be undone. · تصویر مستقل طور پر حذف کریں؟")) return;
     setBusy(true);
     try {
       await api(`/photos/${id}`, { method: "DELETE" });

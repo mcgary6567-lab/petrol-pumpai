@@ -691,10 +691,15 @@ cashier.get("/cashier/handovers", requirePerm("shifts.handover"), h((req) => han
  * cashier. Without a cashier (no handover step) closed shifts' cash is already in the office cash book.
  */
 export function cashWithSalesmen(t: number) {
-  const open = all("SELECT sh.id FROM shifts sh JOIN stations s ON s.id=sh.station_id WHERE s.tenant_id=? AND sh.status='open'", t);
-  const in_open_shifts = round2(open.reduce((a, s) => a + (shiftSummary(s.id).cash_expected ?? 0), 0));
-  const not_handed = handoverMode(t) ? round2(handovers(t).pending.reduce((a, s) => a + (s.cash_actual ?? 0), 0)) : 0;
-  return { in_open_shifts, not_handed, open_shifts: open.length, total: round2(in_open_shifts + not_handed) };
+  const open = all("SELECT sh.id, sh.attendant, sh.opened_at, s.name station FROM shifts sh JOIN stations s ON s.id=sh.station_id WHERE s.tenant_id=? AND sh.status='open' ORDER BY sh.opened_at", t);
+  // who holds what, so the dashboard can show the names behind the one number
+  const parts: { shift_id: number; attendant: string | null; station: string | null; kind: "open" | "not_handed"; since: string | null; amount: number }[] =
+    open.map((s) => ({ shift_id: s.id as number, attendant: s.attendant ?? null, station: s.station ?? null, kind: "open" as const, since: s.opened_at ?? null, amount: round2(shiftSummary(s.id).cash_expected ?? 0) }));
+  const in_open_shifts = round2(parts.reduce((a, p) => a + p.amount, 0));
+  if (handoverMode(t)) for (const s of handovers(t).pending)
+    parts.push({ shift_id: s.id as number, attendant: s.attendant ?? null, station: s.station_name ?? null, kind: "not_handed", since: s.closed_at ?? null, amount: round2(s.cash_actual ?? 0) });
+  const not_handed = round2(parts.filter((p) => p.kind === "not_handed").reduce((a, p) => a + p.amount, 0));
+  return { in_open_shifts, not_handed, open_shifts: open.length, total: round2(in_open_shifts + not_handed), parts, handover_mode: handoverMode(t) };
 }
 
 cashier.post("/cashier/handovers/:id", requirePerm("shifts.handover"), h(async (req) => {

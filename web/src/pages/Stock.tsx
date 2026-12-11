@@ -9,6 +9,7 @@ import { SupplierForm } from "../components/QuickAdd";
 import { supplierOpts } from "../components/SupplierSelect";
 import { useAuth } from "../App";
 import { PRODUCT_COLORS, dt, num } from "../lib/format";
+import { askConfirm } from "../components/Ask";
 
 export default function Stock() {
   const dash = useApi<any>("/dashboard");
@@ -78,7 +79,7 @@ export default function Stock() {
                 <div className="mt-2 rounded-lg bg-amber-50 p-1.5 text-center text-xs text-amber-800">
                   📝 Draft: {num(draft.litres)} L {draft.supplier_name ? `· ${draft.supplier_name}` : ""}
                   <button className="mt-1 min-h-8 w-full rounded-lg bg-emerald-600 py-1 font-semibold text-white"
-                    onClick={() => { if (confirm(`${draft.supplier_name ?? "Supplier"} ko ${num(draft.litres)} L ka order bhejein?`)) run(() => api(`/stock/orders/${draft.id}/send`, { body: {} }), "Order bhej diya").then(() => { orders.reload(); refresh(); }); }}>Send order</button>
+                    onClick={async () => { if (await askConfirm(`${draft.supplier_name ?? "Supplier"} ko ${num(draft.litres)} L ka order bhejein?`)) run(() => api(`/stock/orders/${draft.id}/send`, { body: {} }), "Order bhej diya").then(() => { orders.reload(); refresh(); }); }}>Send order</button>
                 </div>
               );
               return <button className={`mt-2 min-h-9 w-full rounded-lg py-1.5 text-xs font-semibold ${t.days_to_reorder <= 1.5 ? "bg-red-600 text-white" : "bg-slate-100 text-slate-700"}`}

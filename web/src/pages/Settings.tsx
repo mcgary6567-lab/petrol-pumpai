@@ -9,6 +9,7 @@ import { BackupsPanel } from "../components/BackupsPanel";
 import { useAuth } from "../App";
 import { MeterResetModal } from "../components/ShiftParts";
 import { PRODUCTS, num } from "../lib/format";
+import { askConfirm } from "../components/Ask";
 
 
 /** Settings in five tabs (the URL keeps the open tab: /settings?tab=rules). The old one-long-page anchors still work via ?tab. */
@@ -108,8 +109,8 @@ function StationsSection() {
               <div className="flex flex-wrap gap-1.5">
                 <button className={small} onClick={() => setEditStation(s)}>Edit</button>
                 {s.active && <button className={small} onClick={() => setTankFor(s.id)}>+ Tank</button>}
-                <button className={small} disabled={busy} onClick={() => confirm(s.active ? `Close ${s.name}? It disappears from the POS and lists; its history stays.` : `Reopen ${s.name}?`) && run(() => api(`/stations/${s.id}`, { method: "PATCH", body: { active: !s.active } }), s.active ? "Station closed" : "Station reopened").then(reload)}>{s.active ? "Close" : "Reopen"}</button>
-                {!s.tanks.length && <button className={danger} disabled={busy} onClick={() => confirm(`Delete ${s.name}?`) && run(() => api(`/stations/${s.id}`, { method: "DELETE" }), "Station deleted").then(reload)}>Delete</button>}
+                <button className={small} disabled={busy} onClick={async () => await askConfirm(s.active ? `Close ${s.name}? It disappears from the POS and lists; its history stays.` : `Reopen ${s.name}?`) && run(() => api(`/stations/${s.id}`, { method: "PATCH", body: { active: !s.active } }), s.active ? "Station closed" : "Station reopened").then(reload)}>{s.active ? "Close" : "Reopen"}</button>
+                {!s.tanks.length && <button className={danger} disabled={busy} onClick={async () => await askConfirm(`Delete ${s.name}?`) && run(() => api(`/stations/${s.id}`, { method: "DELETE" }), "Station deleted").then(reload)}>Delete</button>}
               </div>
             </div>
             <div className="mt-2 space-y-1.5">
@@ -121,8 +122,8 @@ function StationsSection() {
                     <span className="flex flex-wrap gap-1">
                       <button className={small} onClick={() => setEditTank(t)}>Edit</button>
                       {t.active && <button className={small} onClick={() => setMeterFor(t)}>+ Meter</button>}
-                      <button className={small} disabled={busy} onClick={() => confirm(t.active ? `Retire ${t.name}? It must be empty. Its meters are retired too.` : `Bring ${t.name} back?`) && run(() => api(`/tanks/${t.id}`, { method: "PATCH", body: { active: !t.active } }), t.active ? "Tank retired" : "Tank restored").then(reload)}>{t.active ? "Retire" : "Restore"}</button>
-                      <button className={danger} disabled={busy} onClick={() => confirm(`Delete ${t.name}? Only possible if it was never used.`) && run(() => api(`/tanks/${t.id}`, { method: "DELETE" }), "Tank deleted").then(reload)}>Delete</button>
+                      <button className={small} disabled={busy} onClick={async () => await askConfirm(t.active ? `Retire ${t.name}? It must be empty. Its meters are retired too.` : `Bring ${t.name} back?`) && run(() => api(`/tanks/${t.id}`, { method: "PATCH", body: { active: !t.active } }), t.active ? "Tank retired" : "Tank restored").then(reload)}>{t.active ? "Retire" : "Restore"}</button>
+                      <button className={danger} disabled={busy} onClick={async () => await askConfirm(`Delete ${t.name}? Only possible if it was never used.`) && run(() => api(`/tanks/${t.id}`, { method: "DELETE" }), "Tank deleted").then(reload)}>Delete</button>
                     </span>
                   </div>
                 );
@@ -190,7 +191,7 @@ function Meters({ nozzles, onSaved }: { nozzles: any[]; onSaved: () => void }) {
           <button type="button" className="btn-secondary" disabled={busy} title="Meter repair se aaya / badla / reading zero ho gayi" onClick={() => {
             setResetting(nozzles.find((x) => x.id === edit.id)); // a meter in a running shift opens the same window in "chalti shift" mode
           }}>🔧 Meter reset / repair</button>
-          <button type="button" className="btn-secondary !text-rose-700" disabled={busy} onClick={() => confirm("Delete this meter? Only possible if it never ran a shift.") && run(() => api(`/nozzles/${edit.id}`, { method: "DELETE" }), "Meter deleted").then(() => { setEdit(null); onSaved(); })}>Delete</button>
+          <button type="button" className="btn-secondary !text-rose-700" disabled={busy} onClick={async () => await askConfirm("Delete this meter? Only possible if it never ran a shift.") && run(() => api(`/nozzles/${edit.id}`, { method: "DELETE" }), "Meter deleted").then(() => { setEdit(null); onSaved(); })}>Delete</button>
           <span className="w-full text-xs text-slate-500">If another meter already has this number, the two swap numbers. A retired meter leaves the handover sheet but keeps its history.</span>
         </form>
       )}

@@ -4,7 +4,7 @@ import { CancelForm, pinHeader } from "../components/CancelEntry";
 import { useAuth } from "../App";
 import { FullEditEntry } from "../components/FullEdit";
 import { EditBypassPurchase, EditBypassPayment, ShiftToClient } from "../components/BypassEdit";
-import { Plus, Printer, Wallet, Building2, Pencil, Download, Trash2 } from "lucide-react";
+import { Plus, Printer, Wallet, Building2, Pencil, Trash2, FileSpreadsheet } from "lucide-react";
 import { ImportExport } from "../components/ImportExport";
 import { PrintListButton } from "../components/PrintList";
 import { PartyAdmin } from "../components/PartyAdmin";
@@ -19,8 +19,19 @@ import { IdTag, Badge, Empty, Field, ListTools, Loading, Modal, PageHeader, Page
 import { WhatsAppDoc } from "../components/WhatsAppDoc";
 import { VehicleStatementButton } from "../components/VehicleStatement";
 import { Ur } from "../components/VoiceShell";
+
+const fmtDay = (iso: string) => new Date(Date.parse(iso) + 5 * 3600_000).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+/** Plain-words story of a supplier's "purana baqi" (opening balance) and how it makes today's total. */
+const openingStory = (s: any, name: string) => [
+  `${name} — Purana baqi ${pkr(s.breakdown.opening)}`,
+  "Yeh opening balance hai: woh udhaar jo app shuru karne se PEHLE is supplier ka aap par tha (purane register se liya gaya). Is ki alag alag entries app me nahi hain, sirf kul raqam likhi gayi thi.",
+  s.opening_info?.at ? `Kab likha gaya: ${fmtDay(s.opening_info.at)}${s.opening_info.by ? ` ko ${s.opening_info.by} ne (Opening balances page par)` : " ko, supplier ka card banate waqt"}.` : "",
+  `Hisaab: purana baqi ${pkr(s.breakdown.opening)} + maal liya ${pkr(s.breakdown.bought)} − diya ${pkr(s.breakdown.paid)}${Math.abs(s.breakdown.other) > 0.5 ? ` ${s.breakdown.other > 0 ? "+" : "−"} doosri entries ${pkr(Math.abs(s.breakdown.other))}` : ""} = ${pkr(s.owed)}`,
+  "Ghalat hai to: System & setup → Opening balances (go-live) → Suppliers me sahi raqam likh dein. Supplier ki statement me bhi yeh 'Opening balance' ki line me nazar aata hai.",
+].filter(Boolean).join("\n");
 import { PRODUCTS, ago, d, dt, num, phone, pkr, pkrShort } from "../lib/format";
 import { printNow } from "../lib/printNow";
+import { askConfirm, tell } from "../components/Ask";
 
 const OIL_COMPANIES = ["PSO", "Shell", "Total PARCO", "Attock (APL)", "GO", "Hascol", "Byco / Puma", "Be Energy", "Askar", "Other"];
 /** "Shell — Kamran", or just the name when no company is set. */
@@ -61,8 +72,14 @@ export default function Suppliers() {
               { label: "Depot", v: (s: any) => s.depot_name ?? "—", sub: (s: any) => [s.depot_address, s.depot_city].filter(Boolean).join(", ") },
               { label: "This month (L)", r: true, v: (s: any) => num(s.month_l), total: (rs: any[]) => num(rs.reduce((a, s) => a + Number(s.month_l ?? 0), 0)) },
               { label: "Last purchase", v: (s: any) => ago(s.last_purchase) },
+              // how each balance is made, so the paper explains its total the same way the card does
+              { label: "Purana baqi (opening)", r: true, v: (s: any) => (Math.abs(s.breakdown?.opening ?? 0) > 0.5 ? pkr(s.breakdown.opening) : "—"), sub: (s: any) => (Math.abs(s.breakdown?.opening ?? 0) > 0.5 && s.opening_info?.at ? `${fmtDay(s.opening_info.at)} ko likha${s.opening_info.by ? ` · ${s.opening_info.by}` : ""}` : null), total: (rs: any[]) => pkr(rs.reduce((a, s) => a + Number(s.breakdown?.opening ?? 0), 0)) },
+              { label: "+ Maal liya", r: true, v: (s: any) => pkr(s.breakdown?.bought ?? 0), total: (rs: any[]) => pkr(rs.reduce((a, s) => a + Number(s.breakdown?.bought ?? 0), 0)) },
+              { label: "− Diya", r: true, v: (s: any) => pkr(s.breakdown?.paid ?? 0), total: (rs: any[]) => pkr(rs.reduce((a, s) => a + Number(s.breakdown?.paid ?? 0), 0)) },
+              ...(groups.some((g) => g.rows.some((s: any) => Math.abs(s.breakdown?.other ?? 0) > 0.5)) ? [{ label: "± Doosri entries", r: true, v: (s: any) => pkr(s.breakdown?.other ?? 0), total: (rs: any[]) => pkr(rs.reduce((a, s) => a + Number(s.breakdown?.other ?? 0), 0)) }] : []),
               { label: "We owe", r: true, v: (s: any) => pkr(s.owed), total: (rs: any[]) => pkr(rs.reduce((a, s) => a + Math.max(0, s.owed ?? 0), 0)) },
-            ]} />
+            ]}
+            note="We owe = Purana baqi (opening balance: app shuru karne se pehle ka udhaar) + maal liya − diya ± doosri entries (wapsi / adjustment)." />
           <WhatsAppDoc kind="supplier_list" id={0} label="WhatsApp" />
           <ImportExport kind="suppliers" onDone={reload} />
           <button className="btn-secondary" onClick={() => setAddDepot(true)}><Building2 size={16} /> Add depot</button>
@@ -97,8 +114,12 @@ export default function Suppliers() {
                   <span className="block font-medium">{s.company ? <><span className="text-slate-900">{s.company}</span> <span className="text-slate-400">—</span> {s.name}</> : s.name}</span>
                   <span className="text-xs text-slate-500">{[s.phone ? phone(s.phone) : "", s.month_l ? `${num(s.month_l)} L this month` : "", s.last_purchase ? `bought ${ago(s.last_purchase)}` : ""].filter(Boolean).join(" · ")}</span>
                   {s.breakdown && (Math.abs(s.breakdown.opening) > 0.5 || s.breakdown.bought > 0.5 || s.breakdown.paid > 0.5) && <span className="mt-0.5 block text-[11px] tabular-nums text-slate-500">
-                    {[Math.abs(s.breakdown.opening) > 0.5 && `Purana baqi ${pkr(s.breakdown.opening)}`, s.breakdown.bought > 0.5 && `+ maal ${pkr(s.breakdown.bought)}`, s.breakdown.paid > 0.5 && `− diya ${pkr(s.breakdown.paid)}`,
-                      Math.abs(s.breakdown.other) > 0.5 && `${s.breakdown.other > 0 ? "+" : "−"} doosri entries ${pkr(Math.abs(s.breakdown.other))}`].filter(Boolean).join(" ").replace(/^\+ /, "")} = {pkr(s.owed)}</span>}
+                    {Math.abs(s.breakdown.opening) > 0.5 && <span role="button" tabIndex={0} className="cursor-pointer font-medium text-brand-700 underline decoration-dotted underline-offset-2 print:text-slate-600 print:no-underline" title="Purana baqi kya hai? Tafseel dekhein"
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); tell(openingStory(s, label(s)), { title: "Purana baqi ki tafseel" }); } }}
+                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); tell(openingStory(s, label(s)), { title: "Purana baqi ki tafseel" }); }}>Purana baqi {pkr(s.breakdown.opening)}</span>}
+                    {" "}{[s.breakdown.bought > 0.5 && `+ maal ${pkr(s.breakdown.bought)}`, s.breakdown.paid > 0.5 && `− diya ${pkr(s.breakdown.paid)}`,
+                      Math.abs(s.breakdown.other) > 0.5 && `${s.breakdown.other > 0 ? "+" : "−"} doosri entries ${pkr(Math.abs(s.breakdown.other))}`].filter(Boolean).join(" ").replace(Math.abs(s.breakdown.opening) > 0.5 ? /^$/ : /^\+ /, "")} = {pkr(s.owed)}
+                    {Math.abs(s.breakdown.opening) > 0.5 && <span className="block text-slate-400">Purana baqi = app shuru karne se pehle ka udhaar (opening balance){s.opening_info?.at ? ` · ${fmtDay(s.opening_info.at)} ko likha gaya${s.opening_info.by ? ` (${s.opening_info.by})` : ""}` : ""}</span>}</span>}
                 </span>
                 <span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{pkr(s.total_owed ?? s.owed)}</span><span className="text-[11px] text-slate-500">we owe · <Ur>باقی</Ur></span>
                   {Math.abs(s.bypass_owed ?? 0) > 0.5 && <span className="block text-[11px] tabular-nums text-slate-500">pump {pkr(s.owed)} · bypass {pkr(s.bypass_owed)}</span>}</span>
@@ -110,7 +131,8 @@ export default function Suppliers() {
       {groups.length > 0 && (
         <div className="card flex items-center justify-between gap-2 px-4 py-3 font-semibold">
           <span>Total — we owe all suppliers{q ? " (filtered)" : ""} · <Ur>کل باقی</Ur>
-            <span className="block text-[11px] font-normal text-slate-500">Shuru se ab tak: purana baqi + sab maal − sab payment. Neeche wali list sirf chuni hui tareekh ki entries hai.</span></span>
+            <span className="block text-[11px] font-normal text-slate-500">Shuru se ab tak: purana baqi + sab maal − sab payment. Neeche wali list sirf chuni hui tareekh ki entries hai.</span>
+            <span className="block text-[11px] font-normal tabular-nums text-slate-500">Purana baqi {pkr(shown.reduce((a, s) => a + Number(s.breakdown?.opening ?? 0), 0))} + maal {pkr(shown.reduce((a, s) => a + Number(s.breakdown?.bought ?? 0), 0))} − diya {pkr(shown.reduce((a, s) => a + Number(s.breakdown?.paid ?? 0), 0))}</span></span>
           <span className="tabular-nums text-rose-600">{pkr(shown.reduce((a, s) => a + Math.max(0, s.total_owed ?? s.owed ?? 0), 0))}</span>
         </div>
       )}
@@ -340,7 +362,7 @@ function SupplierDetail({ id, onClose, onChanged, depots, onDepots }: { id: numb
           </div>
           <div className="flex flex-wrap items-end gap-3 print:hidden">
             <Stat label="We owe (pump + bypass)" value={pkr(s.total_owed ?? s.owed)} tone="red" hint={Math.abs(s.bypass_owed ?? 0) > 0.5 ? `pump ${pkr(s.owed)} · bypass ${pkr(s.bypass_owed)}` : undefined} />
-            <a className="btn-secondary min-h-10" href={`/api/suppliers/${id}/statement.csv?token=${linkToken()}`}><Download size={15} /> Excel / CSV</a>
+            <a className="btn-secondary min-h-10" href={`/api/suppliers/${id}/statement.csv?token=${linkToken()}`}><FileSpreadsheet size={15} /> Excel / CSV</a>
             <WhatsAppDoc kind="supplier" id={Number(id)} className="btn-secondary min-h-10" />
             <VehicleStatementButton party="supplier" id={Number(id)} name={s.name} className="btn-secondary min-h-10" />
             <button type="button" className="btn-secondary min-h-10" onClick={() => printNow()}><Printer size={15} /> Print statement · <Ur>پرنٹ</Ur></button>
@@ -349,7 +371,7 @@ function SupplierDetail({ id, onClose, onChanged, depots, onDepots }: { id: numb
             <form className="grid w-full basis-full grid-cols-2 items-end gap-2 sm:flex sm:min-w-0 sm:flex-1 sm:basis-auto sm:flex-wrap" onSubmit={async (e) => {
               e.preventDefault();
               const res: any = await run(() => api(`/suppliers/${id}/payment`, { body: { amount: Number(pay.amount), method: pay.method, ref: pay.ref || null, withholding: Number(pay.wht) || 0, photo_ids: photos, account_id: account, ...(pay.txn_date ? { txn_date: pay.txn_date } : {}) } }), (r: any) => r.pending ? r.message : `Payment saved. We now owe ${pkr(r.owed)}`);
-              if (res?.pending) { alert(res.message); setPay({ ...pay, amount: "", ref: "", wht: "" }); setPhotos([]); reload(); return; }
+              if (res?.pending) { tell(res.message); setPay({ ...pay, amount: "", ref: "", wht: "" }); setPhotos([]); reload(); return; }
               if (res) { setPay({ ...pay, amount: "", ref: "", wht: "" }); setPhotos([]); reload(); onChanged(); if (res.payment) setSlip(voucherOf(res.payment, res.owed)); }
             }}>
               <Field label="Pay amount (Rs)"><input className="input sm:w-40" type="number" inputMode="decimal" step="any" min={1} required value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} /></Field>
@@ -448,7 +470,7 @@ function ReclassBanner({ rows, onDone }: { rows: any[]; onDone: () => void }) {
   const amt = (s: any) => Math.min(-(s.owed ?? 0), s.bypass_owed ?? 0);
   const total = rows.reduce((a, s) => a + amt(s), 0);
   const fix = async () => {
-    if (!confirm(`${rows.length} supplier${rows.length > 1 ? "s" : ""} ka ${pkr(total)} pump account se bypass account par muntaqil karein? Cash / bank nahi hilega, sirf dono statements theek honge.`)) return;
+    if (!await askConfirm(`${rows.length} supplier${rows.length > 1 ? "s" : ""} ka ${pkr(total)} pump account se bypass account par muntaqil karein? Cash / bank nahi hilega, sirf dono statements theek honge.`)) return;
     const r = rows.length === 1 ? await run(() => api(`/suppliers/${rows[0].id}/reclass`, { body: {} }), "Hisaab barabar — dono account theek") : await run(() => api("/suppliers-reclass/all", { body: {} }), (x: any) => `${x.done.length} suppliers ka hisaab barabar`);
     if (r) onDone();
   };

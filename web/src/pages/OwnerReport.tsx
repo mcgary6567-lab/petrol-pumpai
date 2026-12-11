@@ -5,7 +5,7 @@
  */
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Download, Printer, Send } from "lucide-react";
+import { Download, Printer, Send, FileSpreadsheet } from "lucide-react";
 import { api, linkToken, useApi } from "../lib/api";
 import { ErrorBox, Loading, Pager, useAction, usePaged } from "../components/ui";
 import { ErpBar, ErpSearch, Ur } from "../components/WholesaleErp";
@@ -48,9 +48,9 @@ export default function OwnerReport() {
     <div className="space-y-4">
       <ErpBar root="Accounts" rootTo="/accounts" crumb="Financial statements" title="Financial statements" ur="مالی گوشوارے">
         <input type="month" className="input w-auto" aria-label="Month" value={month} max={thisMonth()} onChange={(e) => e.target.value && set("month", e.target.value)} />
-        {(tab === "tb" || tab === "journal") && <a className="btn-secondary" href={dl(`/ledger.csv?from=${from}&to=${to}`)} title="Excel / QuickBooks"><Download size={15} /><span className="hidden sm:inline"> Excel</span></a>}
+        {(tab === "tb" || tab === "journal") && <a className="btn-secondary" href={dl(`/ledger.csv?from=${from}&to=${to}`)} title="Excel / QuickBooks"><FileSpreadsheet size={15} /><span className="hidden sm:inline"> Excel</span></a>}
         {(tab === "tb" || tab === "journal") && <a className="btn-secondary" href={dl(`/ledger/tally.xml?from=${from}&to=${to}`)} title="Tally XML"><Download size={15} /><span className="hidden sm:inline"> Tally</span></a>}
-        {tab === "pl" && <a className="btn-secondary" href={dl(`/analysis/pl.csv?month=${month}`)}><Download size={15} /><span className="hidden sm:inline"> Excel</span></a>}
+        {tab === "pl" && <a className="btn-secondary" href={dl(`/analysis/pl.csv?month=${month}`)}><FileSpreadsheet size={15} /><span className="hidden sm:inline"> Excel</span></a>}
         <button className="btn-secondary" disabled={wa.busy} onClick={() => wa.run(() => api("/reports/whatsapp", { body: { from: new Date(from + "T00:00:00+05:00").toISOString(), to: new Date(to + "T23:59:59+05:00").toISOString() } }), (x: any) => x.simulated ? "WhatsApp abhi set nahi — khulasa simulate hua" : "Report WhatsApp par bhej di")}><Send size={15} /><span className="hidden sm:inline"> WhatsApp</span></button>
         <button className="btn-primary" onClick={() => printNow()}><Printer size={15} /> Print / PDF</button>
       </ErpBar>

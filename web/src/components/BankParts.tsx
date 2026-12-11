@@ -8,6 +8,7 @@ import { PK_BANKS, ALL_PK_BANKS, bankInfo, logoUrl } from "../lib/banks";
 import { ProofPhotos, ProofThumbs } from "./Capture";
 import { PrintListButton } from "./PrintList";
 import { useAuth } from "../App";
+import { askConfirm } from "./Ask";
 
 const Ur = ({ children }: { children: React.ReactNode }) => <span lang="ur" dir="rtl" className="font-urdu">{children}</span>;
 const isCash = (m?: string | null) => !m || /^cash$/i.test(m.trim());
@@ -393,7 +394,7 @@ function Statement({ acc, manage, onEdit, onClose, onChanged }: { acc: any; mana
                     <td className="td"><span className="mr-1 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{KIND_TAG[l.kind] ?? l.kind}</span>{l.text}
                       {l.who && <span className="text-xs text-slate-400"> · {l.who}</span>} <ProofThumbs ids={l.proof_ids} />
                       {manage && l.txn_id && <button className="ml-1 align-middle text-slate-400 hover:text-red-600 print:hidden" title="Delete this entry" disabled={busy}
-                        onClick={async () => { if (confirm(l.kind === "transfer" ? "Delete this transfer (both banks)?" : "Delete this bank entry?") && await run(() => api(`/bank/txns/${l.txn_id}`, { method: "DELETE" }), "Deleted")) { reload(); onChanged(); } }}><Trash2 size={14} /></button>}
+                        onClick={async () => { if (await askConfirm(l.kind === "transfer" ? "Delete this transfer (both banks)?" : "Delete this bank entry?") && await run(() => api(`/bank/txns/${l.txn_id}`, { method: "DELETE" }), "Deleted")) { reload(); onChanged(); } }}><Trash2 size={14} /></button>}
                     </td>
                     <td className="td text-right tabular-nums text-emerald-700">{l.amount > 0 ? pkr(l.amount) : ""}</td>
                     <td className="td text-right tabular-nums text-red-600">{l.amount < 0 ? pkr(-l.amount) : ""}</td>

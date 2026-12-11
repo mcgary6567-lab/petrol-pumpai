@@ -1,3 +1,4 @@
+import { tell } from "../components/Ask";
 /**
  * The Print button, system-wide.
  *
@@ -61,7 +62,7 @@ ${c.outerHTML}
 function openPaperTab(title: string) {
   const html = paperHtml(title);
   const w = window.open("", "_blank");
-  if (!w) { alert("Naya tab nahi khula — browser ne rok diya. Pop-up allow karein."); return; }
+  if (!w) { tell("Naya tab nahi khula — browser ne rok diya. Pop-up allow karein."); return; }
   w.document.open(); w.document.write(html); w.document.close();
 }
 

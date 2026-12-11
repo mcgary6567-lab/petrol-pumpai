@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Journal, TrialBalance } from "./OwnerReport";
-import { Truck, Scale, Percent, Landmark, BookOpenCheck, Download, Upload, Send } from "lucide-react";
+import { Truck, Scale, Percent, Landmark, BookOpenCheck, Download, Upload, Send, FileSpreadsheet } from "lucide-react";
 import { api, linkToken, useApi } from "../lib/api";
 import { Badge, Empty, Field, Loading, Modal, PageHeader, SearchBar, Stat, matchQuery, useAction, ErrorBox } from "../components/ui";
 import { d as day, dt, num, pkr, PRODUCTS } from "../lib/format";
@@ -9,6 +9,7 @@ import { useAuth } from "../App";
 import { ALL_PK_BANKS } from "../lib/banks";
 import { ProofPhotos, ProofThumbs } from "../components/Capture";
 import { AccountPicker } from "../components/BankParts";
+import { askConfirm, askText } from "../components/Ask";
 
 const TABS = [
   { key: "claims", label: "Tanker claims", icon: Truck, perm: "suppliers.manage" },
@@ -80,10 +81,10 @@ function Claims() {
                 <div className="mt-0.5 text-xs text-slate-500">{num(c.invoice_l)} / {num(c.received_l)} L · <span className="text-red-600">{c.shortage_pct}% short</span> · {c.litres} L × {c.rate}{c.recovered ? ` · got ${pkr(c.recovered)}${c.recovered_by && c.recovered_by !== "credit_note" ? ` in ${c.recovered_by}` : ""}` : ""}{c.claim_ref ? ` · ${c.claim_ref}` : ""}</div>
                 <ProofThumbs ids={c.proof_ids} />
                 {(c.status === "open" || ["claimed", "partly"].includes(c.status)) && <div className="mt-2 flex flex-wrap gap-2">
-                  {c.status === "open" && <button className="btn-primary min-h-10 text-sm" disabled={busy} onClick={() => run(() => api(`/claims/${c.id}/claim`, { body: { claim_ref: prompt("Claim / letter number (optional)") || null } }), (r: any) => r.sent ? "Claim sent to the depot on WhatsApp" : "Marked as claimed").then(reload)}><Send size={14} /> Claim from depot</button>}
+                  {c.status === "open" && <button className="btn-primary min-h-10 text-sm" disabled={busy} onClick={() => run(async () => api(`/claims/${c.id}/claim`, { body: { claim_ref: await askText("Claim / letter number (optional)") || null } }), (r: any) => r.sent ? "Claim sent to the depot on WhatsApp" : "Marked as claimed").then(reload)}><Send size={14} /> Claim from depot</button>}
                   {["claimed", "partly"].includes(c.status) && <>
                     <button className="btn-secondary min-h-10 text-sm" disabled={busy} onClick={() => setSettle(c)}>Got money</button>
-                    <button className="min-h-10 px-2 text-sm text-slate-500 underline" onClick={() => confirm("Write this claim off?") && run(() => api(`/claims/${c.id}/settle`, { body: { action: "written_off" } }), "Written off").then(reload)}>Write off</button>
+                    <button className="min-h-10 px-2 text-sm text-slate-500 underline" onClick={async () => await askConfirm("Write this claim off?") && run(() => api(`/claims/${c.id}/settle`, { body: { action: "written_off" } }), "Written off").then(reload)}>Write off</button>
                   </>}
                 </div>}
               </li>
@@ -101,10 +102,10 @@ function Claims() {
                   <td className="text-right tabular-nums"><b>{pkr(c.amount)}</b><span className="block text-xs text-slate-500">{c.litres} L × {c.rate}{c.recovered ? ` · got ${pkr(c.recovered)}${c.recovered_by && c.recovered_by !== "credit_note" ? ` in ${c.recovered_by}` : ""}` : ""}</span></td>
                   <td><Badge tone={STATUS_TONE[c.status]}>{c.status.replace("_", " ")}</Badge>{c.claim_ref && <span className="block text-xs text-slate-500">{c.claim_ref}</span>}<ProofThumbs ids={c.proof_ids} /></td>
                   <td className="whitespace-nowrap px-2 text-right">
-                    {c.status === "open" && <button className="btn-primary px-2 py-1 text-xs" disabled={busy} onClick={() => run(() => api(`/claims/${c.id}/claim`, { body: { claim_ref: prompt("Claim / letter number (optional)") || null } }), (r: any) => r.sent ? "Claim sent to the depot on WhatsApp" : "Marked as claimed").then(reload)}><Send size={12} /> Claim</button>}
+                    {c.status === "open" && <button className="btn-primary px-2 py-1 text-xs" disabled={busy} onClick={() => run(async () => api(`/claims/${c.id}/claim`, { body: { claim_ref: await askText("Claim / letter number (optional)") || null } }), (r: any) => r.sent ? "Claim sent to the depot on WhatsApp" : "Marked as claimed").then(reload)}><Send size={12} /> Claim</button>}
                     {["claimed", "partly"].includes(c.status) && <>
                       <button className="btn-secondary px-2 py-1 text-xs" disabled={busy} onClick={() => setSettle(c)}>Got money</button>
-                      <button className="ml-1 text-xs text-slate-500 underline" onClick={() => confirm("Write this claim off?") && run(() => api(`/claims/${c.id}/settle`, { body: { action: "written_off" } }), "Written off").then(reload)}>Write off</button>
+                      <button className="ml-1 text-xs text-slate-500 underline" onClick={async () => await askConfirm("Write this claim off?") && run(() => api(`/claims/${c.id}/settle`, { body: { action: "written_off" } }), "Written off").then(reload)}>Write off</button>
                     </>}
                   </td>
                 </tr>
@@ -211,7 +212,7 @@ function Tax() {
     <>
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Month"><input type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value || thisMonth())} /></Field>
-        <a className="btn-secondary" href={dl(`/tax/report.csv?month=${month}`)}><Download size={15} /> Excel / CSV</a>
+        <a className="btn-secondary" href={dl(`/tax/report.csv?month=${month}`)}><FileSpreadsheet size={15} /> Excel / CSV</a>
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Shop sales" value={pkr(data.shop_total.sales)} hint={`Taxable value ${pkr(data.shop_total.value)}`} />
@@ -243,7 +244,7 @@ function Tax() {
             ))}
           </ul>
           {!data.withholding.length && <Empty>No tax withheld this month</Empty>}
-          {sel.length > 0 && <button className="btn-primary mt-2" disabled={busy} onClick={() => { const cpr = prompt("CPR number from the FBR payment"); if (cpr) run(() => api("/tax/withholding/deposit", { body: { ids: sel, cpr_no: cpr } }), "Marked as deposited").then(() => { setSel([]); reload(); }); }}>Deposited — add CPR ({sel.length})</button>}
+          {sel.length > 0 && <button className="btn-primary mt-2" disabled={busy} onClick={async () => { const cpr = await askText("CPR number from the FBR payment"); if (cpr) run(() => api("/tax/withholding/deposit", { body: { ids: sel, cpr_no: cpr } }), "Marked as deposited").then(() => { setSel([]); reload(); }); }}>Deposited — add CPR ({sel.length})</button>}
           <form className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-3 text-sm" onSubmit={async (e) => {
             e.preventDefault();
             if (await run(() => api("/tax/withholding", { body: { payee: w.payee, gross: Number(w.gross), rate: Number(w.rate) || null, section: w.section || null } }), "Withholding recorded")) { setW({ payee: "", gross: "", rate: "", section: "" }); reload(); }
@@ -343,7 +344,7 @@ function Ledger() {
       <div className="card flex flex-wrap items-end gap-3 p-4">
         <Field label="From"><input type="date" className="input" value={r.from} onChange={(e) => setR({ ...r, from: e.target.value })} /></Field>
         <Field label="To"><input type="date" className="input" value={r.to} onChange={(e) => setR({ ...r, to: e.target.value })} /></Field>
-        <a className="btn-primary" href={dl(`/ledger.csv?${q}`)}><Download size={15} /> Excel / QuickBooks (CSV)</a>
+        <a className="btn-primary" href={dl(`/ledger.csv?${q}`)}><FileSpreadsheet size={15} /> Excel / QuickBooks (CSV)</a>
         <a className="btn-secondary" href={dl(`/ledger/tally.xml?${q}`)}><Download size={15} /> Tally (XML)</a>
         <Link className="btn-secondary" to="/owner-report?tab=pl">Financial statements →</Link>
         <p className="w-full text-xs text-slate-500">Double-entry journal: one voucher per day for fuel and shop sales, and one per payment, purchase, expense, deposit, coupon, wallet and staff entry. Up to 3 months at a time.</p>

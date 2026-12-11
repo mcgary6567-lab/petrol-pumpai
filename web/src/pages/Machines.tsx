@@ -6,6 +6,7 @@ import { dOnly, pkr } from "../lib/format";
 import { useAuth } from "../App";
 import { labelMap } from "../lib/lookups";
 import { PhotoButton, PhotoThumb } from "../components/Capture";
+import { askConfirm } from "../components/Ask";
 
 // machine-type labels come from Settings → Lists (icon + name), with these as the fallback
 export const TYPE_LABEL = labelMap("machine_type", {
@@ -124,7 +125,7 @@ function MachineForm({ m, stations, types, onClose, onSaved }: { m: any; station
         </div>
         <Field label="Notes"><input className="input" value={f.notes} onChange={set("notes")} /></Field>
         <div className="flex items-center justify-end gap-2">
-          {m.id && can("settings.manage") && <button type="button" className="btn-secondary mr-auto !text-rose-700" disabled={busy} onClick={() => confirm(`Delete "${m.name}" and all its service/fault history? To just stop it, set status to Retired instead.`) && run(() => api(`/machines/${m.id}`, { method: "DELETE" }), "Deleted").then(onSaved)}>Delete</button>}
+          {m.id && can("settings.manage") && <button type="button" className="btn-secondary mr-auto !text-rose-700" disabled={busy} onClick={async () => await askConfirm(`Delete "${m.name}" and all its service/fault history? To just stop it, set status to Retired instead.`) && run(() => api(`/machines/${m.id}`, { method: "DELETE" }), "Deleted").then(onSaved)}>Delete</button>}
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>Save</button>
         </div>
       </form>

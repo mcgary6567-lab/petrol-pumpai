@@ -3,6 +3,7 @@ import { ShieldAlert, Check, X } from "lucide-react";
 import { api, useApi } from "../lib/api";
 import { ErrorBox, useAction } from "./ui";
 import { ago, pkr } from "../lib/format";
+import { askConfirm } from "./Ask";
 
 /**
  * Payments above the owner's limit: staff see their held requests, the CEO approves / rejects and sets the limit.
@@ -16,8 +17,8 @@ export function PaymentApprovals() {
   if (!data) return null;
   const pending: any[] = data.pending ?? [];
   if (!data.can_decide && !pending.length && !data.recent?.length) return null;
-  const decide = (r: any, approve: boolean) => {
-    if (!confirm(approve ? `${pkr(r.amount)} approve karein? Entry ${r.requested_name} ke naam se abhi ban jayegi.` : `${pkr(r.amount)} reject karein? Kuch nahi badlega.`)) return;
+  const decide = async (r: any, approve: boolean) => {
+    if (!await askConfirm(approve ? `${pkr(r.amount)} approve karein? Entry ${r.requested_name} ke naam se abhi ban jayegi.` : `${pkr(r.amount)} reject karein? Kuch nahi badlega.`)) return;
     run(() => api(`/payment-requests/${r.id}/decide`, { body: { approve } }), approve ? "Approve — entry ban gayi" : "Reject ho gaya").then(() => reload());
   };
   return (

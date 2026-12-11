@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { askCancel, pinHeader } from "../components/CancelEntry";
-import { Plus, Download, Check, X, Trash2, Settings2, Repeat, Printer } from "lucide-react";
+import { Plus, Check, X, Trash2, Settings2, Repeat, Printer, FileSpreadsheet } from "lucide-react";
 import { api, linkToken, useApi } from "../lib/api";
 import { IdTag, Badge, Empty, Field, ListTools, Loading, Modal, Pager, PageHeader, Stat, statusTone, useAction, usePaged } from "../components/ui";
 import { FixedCosts } from "../components/FixedCosts";
@@ -11,6 +11,7 @@ import { AccountPicker } from "../components/BankParts";
 import { VoucherSlip } from "./Cashier";
 import { ExpenseStatement } from "../components/ExpenseStatement";
 import { Ur } from "../components/VoiceShell";
+import { askConfirm } from "../components/Ask";
 
 const METHODS = ["cash", "bank", "jazzcash", "easypaisa", "raast", "cheque", "card"];
 const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -68,7 +69,7 @@ export default function Expenses() {
         actions={<>
           {can("expenses.approve") && <button className="btn-secondary" onClick={() => setSetup(true)}><Settings2 size={15} /> Categories & budgets</button>}
           <button className="btn-secondary" onClick={() => setFixed(true)}><Repeat size={15} /> Monthly & bills</button>
-          <a className="btn-secondary" href={csvUrl}><Download size={15} /> Excel / CSV</a>
+          <a className="btn-secondary" href={csvUrl}><FileSpreadsheet size={15} /> Excel / CSV</a>
           <button className="btn-primary" onClick={() => setAdding(true)}><Plus size={16} /> Add expense</button>
         </>} />
 
@@ -233,7 +234,7 @@ function CategorySetup({ data, onClose, onChanged }: { data: any; onClose: () =>
                 <td className="td"><span className="flex flex-wrap gap-1">
                   <button className={small} disabled={busy} onClick={() => run(() => api(`/expense-categories/${c.id}`, { method: "PATCH", body: { name: r.name, monthly_budget: r.budget ? Number(r.budget) : null } }), "Saved").then(changed)}>Save</button>
                   <button className={small} disabled={busy} onClick={() => run(() => api(`/expense-categories/${c.id}`, { method: "PATCH", body: { active: !c.active } }), c.active ? "Switched off" : "Switched on").then(changed)}>{c.active ? "Switch off" : "Switch on"}</button>
-                  <button className={`${small} !text-rose-700`} disabled={busy} onClick={() => confirm(`Delete "${c.name}"? Only possible if no expense uses it.`) && run(() => api(`/expense-categories/${c.id}`, { method: "DELETE" }), "Deleted").then(changed)}>Delete</button>
+                  <button className={`${small} !text-rose-700`} disabled={busy} onClick={async () => await askConfirm(`Delete "${c.name}"? Only possible if no expense uses it.`) && run(() => api(`/expense-categories/${c.id}`, { method: "DELETE" }), "Deleted").then(changed)}>Delete</button>
                 </span></td>
               </tr>
             );

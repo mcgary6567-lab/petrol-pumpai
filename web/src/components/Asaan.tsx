@@ -18,6 +18,7 @@ import { WhatsAppDocModal } from "./WhatsAppDoc";
 import { useAuth } from "../App";
 import { num, pkr, PRODUCTS, PRODUCT_UR } from "../lib/format";
 import { toWords } from "../lib/words";
+import { askConfirm } from "./Ask";
 
 /* ------------------------------------------------------------------ the mode switch ------------------------------------------------------------------ */
 const KEY = "pumpai_asaan";
@@ -455,7 +456,7 @@ export function AsaanCloseShift() {
   const diff = expected != null ? Math.round(counted - expected) : null;
   const close = async () => {
     // a short shift is real money: say the amount once more before it is booked against the salesman
-    if (diff != null && diff < 0 && !confirm(`Cash ${pkr(-diff)} kam hai. Isi ke saath shift band karein?\nکیش کم ہے — پھر بھی بند کریں؟`)) return;
+    if (diff != null && diff < 0 && !await askConfirm(`Cash ${pkr(-diff)} kam hai. Isi ke saath shift band karein?\nکیش کم ہے — پھر بھی بند کریں؟`)) return;
     setBusy(true); setErr("");
     try {
       await api(`/shifts/${id}/close`, { body: { ...body, cash_actual: counted, cash_notes: Object.fromEntries(Object.entries(notes).filter(([, n]) => n > 0).map(([k, n]) => [k, n])) } });

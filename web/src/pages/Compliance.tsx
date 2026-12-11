@@ -5,6 +5,7 @@ import { Badge, Field, Loading, Modal, Pager, PageHeader, SearchBar, matchQuery,
 import { d } from "../lib/format";
 import { PhotoButton, PhotoThumb } from "../components/Capture";
 import { useAuth } from "../App";
+import { askConfirm } from "../components/Ask";
 
 const Ur = ({ children }: { children: React.ReactNode }) => <span lang="ur" dir="rtl" className="font-urdu">{children}</span>;
 
@@ -119,7 +120,7 @@ function LicenceForm({ l, stations, onClose, onDone }: { l: any; stations: any[]
         </div>
         <div className="flex items-center gap-2 text-sm"><PhotoButton kind="proof" label="Photo of certificate" onRead={(_, id) => setF((x) => ({ ...x, photo_id: id }))} />{f.photo_id ? <PhotoThumb id={f.photo_id} size={10} /> : null}</div>
         <div className="flex items-center justify-end gap-2">
-          {l.id && can("settings.manage") && <button type="button" className="btn-secondary mr-auto !text-rose-700" disabled={busy} onClick={() => confirm(`Delete "${l.name}"? Its reminders stop.`) && run(() => api(`/licences/${l.id}`, { method: "DELETE" }), "Deleted").then(onDone)}>Delete</button>}
+          {l.id && can("settings.manage") && <button type="button" className="btn-secondary mr-auto !text-rose-700" disabled={busy} onClick={async () => await askConfirm(`Delete "${l.name}"? Its reminders stop.`) && run(() => api(`/licences/${l.id}`, { method: "DELETE" }), "Deleted").then(onDone)}>Delete</button>}
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>Save</button>
         </div>
       </form>

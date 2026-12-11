@@ -78,8 +78,16 @@ test("POS recent list: a manager sees today's station sales outside the open shi
   const feed = ok(await call("admin", "GET", "/api/day-feed"), "feed");
   const row = feed.rows.find((r: any) => r.id === `shc-${sh.id}`);
   assert.ok(row && row.dir === "neutral" && row.amount === 210000, "shift cash row, not counted as credit");
+  // on the cashier's own list (no sale rows there) the same cash is money the counter received: a Credit, in the totals
+  const cfeed = ok(await call("admin", "GET", "/api/day-feed?scope=cashier"), "cashier feed");
+  const crow = cfeed.rows.find((r: any) => r.id === `shc-${sh.id}`);
+  assert.ok(crow && crow.dir === "in" && crow.amount === 210000, "cashier list: shift cash is a credit");
+  assert.ok(cfeed.totals.received >= 210000, "and it is in the cashier list's received total");
   const ov = ok(await call("admin", "GET", "/api/owner/overview"), "overview");
   assert.ok(Array.isArray(ov.today.money_in.parts));
+  // "with salesmen" comes with the names behind it, and the parts add up to the number on the dashboard
+  assert.ok(Array.isArray(ov.money.with_salesmen_parts));
+  assert.ok(Math.abs(ov.money.with_salesmen_parts.reduce((x: number, p: any) => x + p.amount, 0) - ov.money.with_salesmen) < 1, "salesmen parts add up");
   // the month's expenses come with their parts (every Expense account), which add up to the total
   assert.ok(Array.isArray(ov.month.expense_parts));
   assert.ok(Math.abs(ov.month.expense_parts.reduce((x: number, e: any) => x + e.amount, 0) - ov.month.expenses) < 2 * Math.max(1, ov.month.expense_parts.length), "parts add up");

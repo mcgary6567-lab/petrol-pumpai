@@ -13,6 +13,7 @@ import { IdTag, Badge, Empty, Field, ListTools, Loading, Modal, Pager, PageHeade
 import { dt, num, pkr } from "../lib/format";
 
 import { labelMap, useLookups } from "../lib/lookups";
+import { tell } from "../components/Ask";
 // shop categories come from Settings → Lists
 const CATS = labelMap("shop_category", { lubricant: "Engine oil", filter: "Filters", coolant: "Coolant", tyre: "Tyres", battery: "Battery", tuck: "Tuck shop", service: "Service", other: "Other" });
 
@@ -139,7 +140,7 @@ export default function Shop() {
                   <div className="truncate text-xs text-slate-500">{[v.items, v.by_name].filter(Boolean).join(" · ")} · {dt(v.created_at)}</div>
                 </div>
                 {can("entries.edit") && <button onClick={() => setEditSale(v)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500 hover:bg-emerald-100 hover:text-emerald-700" title="Payment theek karein" aria-label="Edit"><Pencil size={15} /></button>}
-                {can("corrections.manage") && <button onClick={async () => { const a = await askCancel({ title: "Shop sale undo karein", needReason: false, button: "Undo karein", what: <b>{pkr(v.total)}</b>, hint: "Sale hat jayegi aur saman ka stock wapas aa jayega." }); if (a) { await api(`/shop/sales/${v.id}/undo`, { body: {}, headers: pinHeader(a) }).catch((e) => alert(e.message)); reload(); } }} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500 hover:bg-rose-100 hover:text-rose-600" title="Undo" aria-label="Undo"><Undo2 size={15} /></button>}
+                {can("corrections.manage") && <button onClick={async () => { const a = await askCancel({ title: "Shop sale undo karein", needReason: false, button: "Undo karein", what: <b>{pkr(v.total)}</b>, hint: "Sale hat jayegi aur saman ka stock wapas aa jayega." }); if (a) { await api(`/shop/sales/${v.id}/undo`, { body: {}, headers: pinHeader(a) }).catch((e) => tell(e.message)); reload(); } }} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500 hover:bg-rose-100 hover:text-rose-600" title="Undo" aria-label="Undo"><Undo2 size={15} /></button>}
               </div>
             ))}
           </div>

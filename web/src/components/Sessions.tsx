@@ -3,6 +3,7 @@ import { api, useApi } from "../lib/api";
 import { ErrorBox, useAction } from "./ui";
 import { ago } from "../lib/format";
 import { ROLE_LABEL } from "../App";
+import { askConfirm } from "./Ask";
 
 /** Every signed-in device on the pump (last 7 days): who, which phone/browser, from where, last active — and a sign-out per device. */
 export function Sessions() {
@@ -30,7 +31,7 @@ export function Sessions() {
                   <td className="pr-2 font-mono text-xs text-slate-500">{s.ip ?? "—"}</td>
                   <td className="pr-2 text-xs text-slate-500">{ago(s.created_at)}{s.how ? ` · ${s.how}` : ""}</td>
                   <td className="pr-2 text-xs text-slate-500">{ago(s.last_seen_at)}</td>
-                  <td className="text-right"><button className="btn-secondary min-h-8 !px-2 !py-1 !text-xs !text-rose-700" disabled={busy} onClick={() => { if (confirm(`${s.name} ko is device (${s.device}) se sign out karein?`)) run(() => api(`/security/sessions/${s.id}`, { method: "DELETE" }), "Sign out ho gaya").then(() => reload()); }}><LogOut size={13} /> Sign out</button></td>
+                  <td className="text-right"><button className="btn-secondary min-h-8 !px-2 !py-1 !text-xs !text-rose-700" disabled={busy} onClick={async () => { if (await askConfirm(`${s.name} ko is device (${s.device}) se sign out karein?`)) run(() => api(`/security/sessions/${s.id}`, { method: "DELETE" }), "Sign out ho gaya").then(() => reload()); }}><LogOut size={13} /> Sign out</button></td>
                 </tr>
               ))}
             </tbody>

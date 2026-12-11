@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { askCancel, pinHeader } from "../components/CancelEntry";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell } from "recharts";
-import { Plus, Truck, Fuel, Factory, Download, Printer, HandCoins, Ban, Pencil } from "lucide-react";
+import { Plus, Truck, Fuel, Factory, Printer, HandCoins, Ban, Pencil, FileSpreadsheet } from "lucide-react";
 import { api, linkToken, useApi } from "../lib/api";
 import { IdTag, Empty, ErrorBox, Field, ListTools, Loading, Modal, Pager, Stat, useAction, useListFilter, usePaged } from "../components/ui";
 import { dOnly, PRODUCTS, activeProducts, newestFirst, dt, num, phone, pkr, pkrShort } from "../lib/format";
@@ -16,6 +16,7 @@ import { EditBypassPurchase, SupplierClientLink } from "../components/BypassEdit
 import { challanPages, printPages, tripSheetPage } from "../components/TripPrint";
 import { VoucherVoidButton } from "../components/VoucherVoid";
 import { printNow } from "../lib/printNow";
+import { askConfirm, tell } from "../components/Ask";
 
 const Ur = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => <span lang="ur" dir="rtl" className={`font-urdu ${className}`}>{children}</span>;
 
@@ -184,7 +185,7 @@ export function BypassVoucher({ id, onClose }: { id: number; onClose: () => void
   const voidDrop = async (x: any) => {
     const a = await askCancel({ title: "Bypass drop mansookh karein", what: <><b>{x.client_name}</b> · {num(x.litres, 0)} L</>, hint: "Litre wapas bypass stock me chale jayenge aur client ka bill cancel ho jayega." });
     if (!a) return;
-    try { await api(`/bypass/drops/${x.id}/void`, { body: { reason: a.reason }, headers: pinHeader(a) }); reload(); } catch (e: any) { alert(e.message); }
+    try { await api(`/bypass/drops/${x.id}/void`, { body: { reason: a.reason }, headers: pinHeader(a) }); reload(); } catch (e: any) { tell(e.message); }
   };
   const vehicle = data
     ? (data.tankers?.length ? data.tankers : [{ tanker_no: data.vehicle_no, driver_name: data.driver_name }])
@@ -736,7 +737,7 @@ function SupplierStatement({ id, onClose, onChanged }: { id: number; onClose: ()
             {can("entries.edit") && <SupplierClientLink supplier={s} onDone={refresh} />}
             <Field label="From"><input className="input" type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></Field>
             <Field label="To"><input className="input" type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
-            <a className="btn-secondary min-h-10" href={csvUrl}><Download size={15} /> Excel / CSV</a>
+            <a className="btn-secondary min-h-10" href={csvUrl}><FileSpreadsheet size={15} /> Excel / CSV</a>
             <button className="btn-secondary min-h-10" onClick={() => printNow()}><Printer size={15} /> Print</button>
           </div>
           <ListTools q={q} onQ={setQ} placeholder="Ref / fuel / method… · تلاش" chips={kindChips} chip={kind} onChip={setKind} shown={lines.length} total={allLines.length} />
@@ -756,7 +757,7 @@ function SupplierStatement({ id, onClose, onChanged }: { id: number; onClose: ()
                     <td className="text-right font-medium tabular-nums">{pkr(l.balance)}</td>
                     {can("wholesale.void") && <td className="whitespace-nowrap text-right">
                       {l.kind === "purchase" && can("entries.edit") && <button className="mr-2 text-slate-500 hover:text-brand-700" title="Edit" onClick={() => setEdit(l)}><Pencil size={14} /></button>}
-                      <button className="text-rose-600 hover:underline" title="Void" onClick={async () => { if (confirm("Void this entry?")) { await api(`/bypass/${l.kind === "purchase" ? "purchases" : "payments"}/${l.id}/void`, { body: {} }).catch((e) => alert(e.message)); refresh(); } }}><Ban size={14} /></button>
+                      <button className="text-rose-600 hover:underline" title="Void" onClick={async () => { if (await askConfirm("Void this entry?")) { await api(`/bypass/${l.kind === "purchase" ? "purchases" : "payments"}/${l.id}/void`, { body: {} }).catch((e) => tell(e.message)); refresh(); } }}><Ban size={14} /></button>
                     </td>}
                   </tr>
                 ))}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Download, FilePlus2, Printer, Send, Wallet } from "lucide-react";
+import { FilePlus2, Printer, Send, Wallet, FileSpreadsheet } from "lucide-react";
 import { api, linkToken, useApi } from "../lib/api";
 import { Empty, ErrorBox, Loading, Pager, useAction, usePaged } from "./ui";
 import { PRODUCTS, num, pkr } from "../lib/format";
@@ -101,7 +101,7 @@ export function PartyLedger() {
           ))}
         </div>
         <button className="btn-secondary" onClick={() => printNow()} title="Print"><Printer size={15} /><span className="hidden sm:inline"> Print</span></button>
-        <a className="btn-secondary" href={csvUrl} title="Excel / CSV"><Download size={15} /><span className="hidden sm:inline"> Excel</span></a>
+        <a className="btn-secondary" href={csvUrl} title="Excel / CSV"><FileSpreadsheet size={15} /><span className="hidden sm:inline"> Excel</span></a>
         {can("wholesale.manage") && c?.phone && <button className="btn-secondary" disabled={busy} title="WhatsApp statement" onClick={() => run(() => api(`/wholesale/clients/${clientId}/send-statement`, { body: { month: (to || pkToday()).slice(0, 7) } }), "Statement WhatsApp par bhej di")}><Send size={15} /><span className="hidden sm:inline"> WhatsApp</span></button>}
         {can("wholesale.manage") && <button className="btn-secondary !border-brand-600 !text-brand-700" onClick={() => nav(`/wholesale/${clientId}?do=payment`)}><Wallet size={15} /> Receipt</button>}
         {can("wholesale.manage") && <button className="btn-primary" onClick={() => nav(`/wholesale/voucher?client=${clientId}`)}><FilePlus2 size={15} /><span className="hidden sm:inline"> Supply voucher</span><span className="sm:hidden"> Voucher</span></button>}

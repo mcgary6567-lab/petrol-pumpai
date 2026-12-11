@@ -86,14 +86,20 @@ suppliers.get("/suppliers", h((req) => {
       COALESCE(SUM(CASE WHEN type='purchase' THEN amount END),0) bought, COALESCE(SUM(CASE WHEN type='payment' THEN amount END),0) paid
     FROM supplier_txns x JOIN suppliers s ON s.id=x.supplier_id WHERE s.tenant_id=? GROUP BY x.supplier_id`, monthStart, t))
     meta.set(r.supplier_id as number, { last_purchase: r.last_purchase ?? null, last_payment: r.last_payment ?? null, month_l: Number(r.month_l), bought: round2(Number(r.bought)), paid: round2(Number(r.paid)) });
-  return all(`SELECT s.*, d.name depot_name, d.address depot_address, d.city depot_city
-    FROM suppliers s LEFT JOIN depots d ON d.id=s.depot_id WHERE s.tenant_id=? ORDER BY s.active DESC, COALESCE(d.name,''), s.company, s.name`, t).map((s) => {
+  // opening_at / opening_by: who last wrote the supplier's "purana baqi" on the Opening balances page, and when (same
+  // statement, one pass over the audit log — the list stays a fixed handful of queries however many suppliers there are)
+  return all(`SELECT s.*, d.name depot_name, d.address depot_address, d.city depot_city, al.created_at opening_at, al.user_name opening_by
+    FROM suppliers s LEFT JOIN depots d ON d.id=s.depot_id
+      LEFT JOIN (SELECT ref, MAX(id) mid FROM audit_log WHERE tenant_id=? AND action='opening_party' AND ref LIKE 'supplier:%' GROUP BY ref) o ON o.ref='supplier:'||s.id
+      LEFT JOIN audit_log al ON al.id=o.mid
+    WHERE s.tenant_id=? ORDER BY s.active DESC, COALESCE(d.name,''), s.company, s.name`, t, t).map((s) => {
     const owed = owedMap.get(s.id) ?? round2(s.opening_balance), bypass = bypassMap.get(s.id) ?? 0;
     const m = meta.get(s.id) ?? { last_purchase: null, last_payment: null, month_l: 0, bought: 0, paid: 0 };
     // how the balance is made: opening + goods bought − paid (+ anything else: adjustments, returns, cheques), so the card explains its total
     const other = round2(owed - round2(s.opening_balance ?? 0) - m.bought + m.paid);
     return { ...s, owed, bypass_owed: bypass, total_owed: round2(owed + bypass), last_purchase: m.last_purchase, last_payment: m.last_payment, month_l: m.month_l,
-      breakdown: { opening: round2(s.opening_balance ?? 0), bought: m.bought, paid: m.paid, other } };
+      breakdown: { opening: round2(s.opening_balance ?? 0), bought: m.bought, paid: m.paid, other },
+      opening_info: s.opening_at ? { at: s.opening_at, by: s.opening_by ?? null } : { at: s.created_at, by: null } };
   });
 }));
 

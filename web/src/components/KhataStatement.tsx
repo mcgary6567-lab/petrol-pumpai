@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Download, Printer, Send, QrCode, ExternalLink, ReceiptText, FilePlus2 } from "lucide-react";
+import { Printer, Send, QrCode, ExternalLink, ReceiptText, FilePlus2, FileSpreadsheet } from "lucide-react";
 import { useAuth } from "../App";
 import { ProofPhotos } from "./Capture";
 import { activeProducts } from "../lib/format";
@@ -11,6 +11,7 @@ import { WhatsAppDoc } from "./WhatsAppDoc";
 import { VehicleStatementButton } from "./VehicleStatement";
 import { PRODUCTS, newestFirst, num, phone, pkr } from "../lib/format";
 import { printNow } from "../lib/printNow";
+import { askText } from "./Ask";
 
 const pkToday = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const monthStart = () => pkToday().slice(0, 8) + "01";
@@ -29,7 +30,7 @@ export default function KhataStatement({ customerId, onClose }: { customerId: nu
   const [lq, setLq] = useState("");
   const vehicles: string[] = [...new Set<string>(((s?.lines ?? []) as any[]).map((l) => l.vehicle_no).filter(Boolean))].sort();
   const fresh = useNewRows<any>(s?.lines, (l) => l.id);
-  const lines = useListFilter<any>(newestFirst(s?.lines), { // newest first q: lq, keep: (l) => (!veh || l.vehicle_no === veh) && (!billOnly || (l.type === "debit" && !/^(refund:|xfer:|open:)/i.test(String(l.ref ?? "")))),
+  const lines = useListFilter<any>(newestFirst(s?.lines), { q: lq, keep: (l) => (!veh || l.vehicle_no === veh) && (!billOnly || (l.type === "debit" && !/^(refund:|xfer:|open:)/i.test(String(l.ref ?? "")))),
     text: (l) => [l.product ? PRODUCTS[l.product] : "", l.product, l.type === "credit" ? "payment" : "", l.note, l.ref, l.slip_no, l.vehicle_no, l.amount, l.litres].filter((v) => v != null && v !== "").join(" ") });
   const narrowed = Boolean(veh || lq.trim());
   // vehicle / slip columns only when some line has one, so the paper is not half dashes
@@ -83,7 +84,7 @@ export default function KhataStatement({ customerId, onClose }: { customerId: nu
           <button className="btn-secondary" disabled={busy} onClick={() => run(() => api(`/customers/${customerId}/send-bill`, { body: { month } }), `${month} bill sent on WhatsApp`)}><Send size={15} /> WhatsApp bill · واٹس ایپ</button>
           <button className="btn-secondary" onClick={openBill}><ExternalLink size={15} /> Bill link · لنک</button>
           <a className="btn-secondary" href={`/cards/${customerId}`} target="_blank" rel="noreferrer"><QrCode size={15} /> QR cards</a>
-          <a className="btn-secondary" href={csv}><Download size={15} /> Excel</a>
+          <a className="btn-secondary" href={csv}><FileSpreadsheet size={15} /> Excel</a>
           <WhatsAppDoc kind="khata" id={customerId} from={range.from || undefined} to={range.to || undefined} label="WhatsApp PDF" />
           <VehicleStatementButton party="khata" id={customerId} name={s?.customer?.name ?? ""} vehicle={veh || undefined} from={range.from || undefined} to={range.to || undefined} />
           {["admin", "manager"].includes(user?.role ?? "") && <a className="btn-secondary" href={`/parchi?customer=${customerId}`} onClick={(e) => { e.preventDefault(); history.pushState(null, "", `/parchi?customer=${customerId}`); dispatchEvent(new PopStateEvent("popstate")); }} title="Parchi aayi — na tail diya, na cash. Parchi Billing mein khate par chadhayein."><FilePlus2 size={15} /> 🎫 Parchi Billing · پرچی</a>}
@@ -241,8 +242,8 @@ function GovtBills({ customerId }: { customerId: number }) {
           <span className={`rounded px-1.5 text-xs ${b.status === "paid" ? "bg-emerald-100 text-emerald-800" : b.status === "draft" ? "bg-slate-100" : "bg-amber-100 text-amber-800"}`}>{b.status}{b.days_waiting != null ? ` · ${b.days_waiting} days` : ""}</span>
           {b.po_number && <span className="text-xs text-slate-500">PO {b.po_number}</span>}
           <span className="ml-auto flex gap-1">
-            {b.status === "draft" && <button className="btn-secondary !px-2 !py-1 text-xs" onClick={() => { const po = prompt("PO / reference number (optional)") ?? ""; run(() => api(`/govt-bills/${b.id}`, { method: "PATCH", body: { po_number: po || null, submitted_on: new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10) } }), "Marked submitted").then(reload); }}>Submitted today</button>}
-            {b.status !== "paid" && <button className="btn-secondary !px-2 !py-1 text-xs" onClick={() => { const a = prompt(`Cheque / transfer amount (outstanding ${pkr(b.outstanding)})`, String(b.outstanding)); if (a && Number(a) > 0) run(() => api(`/govt-bills/${b.id}/paid`, { body: { amount: Number(a), method: "cheque" } }), "Payment recorded").then(reload); }}>Payment received</button>}
+            {b.status === "draft" && <button className="btn-secondary !px-2 !py-1 text-xs" onClick={async () => { const po = await askText("PO / reference number (optional)") ?? ""; run(() => api(`/govt-bills/${b.id}`, { method: "PATCH", body: { po_number: po || null, submitted_on: new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10) } }), "Marked submitted").then(reload); }}>Submitted today</button>}
+            {b.status !== "paid" && <button className="btn-secondary !px-2 !py-1 text-xs" onClick={async () => { const a = await askText(`Cheque / transfer amount (outstanding ${pkr(b.outstanding)})`, String(b.outstanding)); if (a && Number(a) > 0) run(() => api(`/govt-bills/${b.id}/paid`, { body: { amount: Number(a), method: "cheque" } }), "Payment recorded").then(reload); }}>Payment received</button>}
           </span>
         </div>
       ))}

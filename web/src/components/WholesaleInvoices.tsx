@@ -9,6 +9,7 @@ import { useAuth } from "../App";
 import { useBusiness } from "./Letterhead";
 import { askCancel, pinHeader } from "./CancelEntry";
 import { printNow } from "../lib/printNow";
+import { tell } from "./Ask";
 
 const day = (iso: string) => new Date(Date.parse(iso)).toLocaleDateString("en-PK", { day: "2-digit", month: "short", year: "numeric" });
 const amt = (n: number) => num(Math.round(n * 100) / 100, 0);
@@ -114,7 +115,7 @@ export function InvoiceView({ no, onChanged }: { no: string; onChanged?: () => v
         {can("wholesale.void") && live.length > 0 && <button className="btn-secondary !text-red-700" onClick={async () => {
           const a = await askCancel({ title: `Bill ${i.no} mansookh karein`, what: <><b>{pkr(i.amount)}</b> · {c.name} · {live.length} line{live.length > 1 ? "s" : ""}<div className="text-xs">Stock tank mein wapas aayega aur khata kam hoga</div></> });
           if (!a) return;
-          for (const l of live) await api(`/wholesale/txns/${l.id}/void`, { body: { reason: a.reason }, headers: pinHeader(a) }).catch((e) => alert(e.message));
+          for (const l of live) await api(`/wholesale/txns/${l.id}/void`, { body: { reason: a.reason }, headers: pinHeader(a) }).catch((e) => tell(e.message));
           inv.reload(); onChanged?.();
         }}><Ban size={15} /> Void</button>}
       </div>

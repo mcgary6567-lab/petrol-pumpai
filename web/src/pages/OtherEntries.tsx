@@ -7,6 +7,7 @@ import { AccountPicker } from "../components/BankParts";
 import { Ur } from "../components/VoiceShell";
 import { dOnly, pkr, num, dt } from "../lib/format";
 import { TrendingUp, TrendingDown, Percent, Trash2, Pencil, Search, Banknote, Landmark, Smartphone, ArrowLeftRight } from "lucide-react";
+import { tell } from "../components/Ask";
 
 /** Payment methods with icons — same set the cashier uses. Cash → note count; anything else → a bank/wallet account. */
 const PAY = [
@@ -98,7 +99,7 @@ export default function OtherEntries() {
                         : e.to_party ? <span className="ml-1 rounded bg-brand-100 px-1.5 py-0.5 text-[11px] font-semibold text-brand-700">{e.kind === "expense" ? "Debit · party ko diya" : "Credit · party se aaya"}</span> : null}</div>
                     </div>
                     <button onClick={() => setEdit(e)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500 hover:bg-emerald-100 hover:text-emerald-700" aria-label="Edit"><Pencil size={15} /></button>
-                    <button onClick={async () => { const a = await askCancel({ title: `${meta.en} undo karein`, needReason: false, button: "Undo karein", what: <><b>{pkr(e.amount)}</b> · {e.party_name}{e.reason ? ` · ${e.reason}` : ""}</> }); if (a) api(`/other-entries/${e.id}`, { method: "DELETE", headers: pinHeader(a) }).then(reload).catch((x) => alert(x.message)); }}
+                    <button onClick={async () => { const a = await askCancel({ title: `${meta.en} undo karein`, needReason: false, button: "Undo karein", what: <><b>{pkr(e.amount)}</b> · {e.party_name}{e.reason ? ` · ${e.reason}` : ""}</> }); if (a) api(`/other-entries/${e.id}`, { method: "DELETE", headers: pinHeader(a) }).then(reload).catch((x) => tell(x.message)); }}
                       className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500 hover:bg-rose-100 hover:text-rose-600" aria-label="Undo"><Trash2 size={15} /></button>
                   </div>
                 ))}

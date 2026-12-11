@@ -4,7 +4,7 @@
  * per line) → apply. Re-importing the same sheet never doubles a party (matched by phone / barcode / name).
  */
 import { useEffect, useRef, useState } from "react";
-import { Download, Upload, FileSpreadsheet, Check, AlertTriangle } from "lucide-react";
+import { Upload, FileSpreadsheet, FileInput, FileOutput, Check, AlertTriangle } from "lucide-react";
 import { api, linkToken } from "../lib/api";
 import { Modal, Badge, useAction } from "./ui";
 
@@ -15,8 +15,8 @@ export function ImportExport({ kind, canImport = true, onDone, className = "" }:
   const [open, setOpen] = useState(false);
   return (
     <div className={`flex flex-wrap gap-2 ${className}`}>
-      <a className="btn-secondary" href={`/api/io/${kind}.csv?token=${linkToken()}`} title="Excel / CSV download"><Download size={15} /> Export</a>
-      {canImport && <button type="button" className="btn-secondary" onClick={() => setOpen(true)} title="Excel se paste karein ya CSV file"><Upload size={15} /> Import</button>}
+      <a className="btn-secondary" href={`/api/io/${kind}.csv?token=${linkToken()}`} title="Excel / CSV file me nikaalein (export)"><FileOutput size={15} /> Export</a>
+      {canImport && <button type="button" className="btn-secondary" onClick={() => setOpen(true)} title="Excel se paste karein ya CSV file (import)"><FileInput size={15} /> Import</button>}
       {open && <ImportModal kind={kind} onClose={() => setOpen(false)} onDone={() => { setOpen(false); onDone?.(); }} />}
     </div>
   );
@@ -99,7 +99,7 @@ function ImportModal({ kind, onClose, onDone }: { kind: IoKind; onClose: () => v
           <div className="flex justify-end gap-2">
             <button className="btn-secondary" onClick={onClose}>Cancel</button>
             <button className="btn-primary" disabled={busy || !preview || preview.summary.new + preview.summary.update === 0} onClick={doImport}>
-              <Upload size={15} /> Import {preview ? `(${preview.summary.new + preview.summary.update})` : ""}
+              <FileInput size={15} /> Import {preview ? `(${preview.summary.new + preview.summary.update})` : ""}
             </button>
           </div>
         </div>

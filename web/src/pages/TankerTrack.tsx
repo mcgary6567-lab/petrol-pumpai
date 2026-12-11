@@ -12,6 +12,7 @@ import { Ur } from "../components/VoiceShell";
 import { TANKER_STATE as STATE } from "../components/tankerState";
 import { useTankerLive } from "../components/useTankerLive";
 import { DropsEditor, DueStrip, Hotspots, InfoModal, MaintSetup, MoneyPanel, PendingExpenses, dropsBody, type Drop } from "../components/TankerPro";
+import { askConfirm } from "../components/Ask";
 const TankerMap = lazy(() => import("../components/TankerMap"));
 
 const ago = (min: number | null) => (min == null ? "—" : min < 1 ? "abhi" : min < 60 ? `${min} min pehle` : `${Math.floor(min / 60)} ghante ${min % 60} min pehle`);
@@ -62,8 +63,8 @@ export default function TankerTrack() {
   const kindOf = (r: any): "device" | "app" | null => { const t = tankerOf(r); return t?.device_imei ? "device" : t?.tracker_code ? "app" : null; };
   const hasTraccar = (r: any) => kindOf(r) != null;
   const after = () => { reload(); quick.reload(); };
-  const act = (r: any, a: "arrive" | "cancel") => {
-    if (!window.confirm(a === "arrive" ? `${r.tanker_no} pohanch gaya? Trip band ho jayega.` : `${r.tanker_no} ka trip cancel karein?`)) return;
+  const act = async (r: any, a: "arrive" | "cancel") => {
+    if (!await askConfirm(a === "arrive" ? `${r.tanker_no} pohanch gaya? Trip band ho jayega.` : `${r.tanker_no} ka trip cancel karein?`)) return;
     run(() => api(`/tanker-trips/${r.id}/${a}`, { body: {} }), a === "arrive" ? "Trip band — pohanch gaya" : "Trip cancel").then(after);
   };
   // one click: the same trip again → its links (with Traccar the tanker's phone feeds it by itself)
@@ -326,7 +327,7 @@ function Places({ data, reload, pick, setPick, picking, setPicking }: { data: an
             <span className="flex-1"><b>{p.name}</b> <span className="text-xs text-slate-500">{KIND[p.kind]} · {p.radius_m} m</span></span>
             <a className="text-xs underline" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${p.lat},${p.lng}`}>map</a>
             <button className="text-xs text-brand-700 underline" onClick={() => { setEditId(p.id); setF({ name: p.name, kind: p.kind, radius_m: String(p.radius_m) }); setCoords(`${p.lat}, ${p.lng}`); }}>badlein</button>
-            <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${p.name} hatayein?`)) run(() => api(`/tanker-places/${p.id}`, { method: "DELETE" }), "Hata di").then(reload); }}>hatayein</button>
+            <button className="text-xs text-rose-700 underline" disabled={busy} onClick={async () => { if (await askConfirm(`${p.name} hatayein?`)) run(() => api(`/tanker-places/${p.id}`, { method: "DELETE" }), "Hata di").then(reload); }}>hatayein</button>
           </li>))}</ul>}
       </div>
     </div>
@@ -619,7 +620,7 @@ function TraccarSetup({ tankers, onChange }: { tankers: any[]; onChange: () => v
                 {t.tracker_code ? <>
                   <button className="btn-secondary !py-1 text-xs" onClick={() => copy(t.tracker_code)}>📋 Code</button>
                   <a className="btn-secondary !py-1 text-xs" target="_blank" rel="noreferrer" href={`https://wa.me/${String(t.driver_phone ?? "").replace(/\D/g, "").replace(/^0/, "92")}?text=${encodeURIComponent(msg(t))}`}>WhatsApp tarika</a>
-                  <button className="btn-secondary !py-1 text-xs" disabled={busy} onClick={() => { if (window.confirm("Naya code? Purana code band ho jayega — app mein bhi naya code daalna hoga.")) make(t.id, true); }}>↻ Naya</button>
+                  <button className="btn-secondary !py-1 text-xs" disabled={busy} onClick={async () => { if (await askConfirm("Naya code? Purana code band ho jayega — app mein bhi naya code daalna hoga.")) make(t.id, true); }}>↻ Naya</button>
                 </> : <button className="btn-primary !py-1 text-xs" disabled={busy} onClick={() => make(t.id)}>Code banayein</button>}
               </div></td></tr>))}
           </tbody></table></div>)}
@@ -688,7 +689,7 @@ function DeviceSetup({ tankers, onChange }: { tankers: any[]; onChange: () => vo
                 <tr key={t.id} className="align-top">
                   <td className="td whitespace-nowrap font-semibold">🚚 {t.number}</td>
                   <td className="td">{t.device_imei ? <><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-xs font-bold">{t.device_imei}</span>
-                      <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${t.number} se device hatayein? Us ki location aani band ho jayegi.`)) bind(t.id, ""); }}>hatayein</button></div><div className="mt-1 text-xs sm:hidden"><State t={t} /></div></>
+                      <button className="text-xs text-rose-700 underline" disabled={busy} onClick={async () => { if (await askConfirm(`${t.number} se device hatayein? Us ki location aani band ho jayegi.`)) bind(t.id, ""); }}>hatayein</button></div><div className="mt-1 text-xs sm:hidden"><State t={t} /></div></>
                     : <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); bind(t.id, (ed[t.id] ?? "").trim()); }}>
                         <input className="input !w-28 !py-1 font-mono text-xs sm:!w-40" inputMode="numeric" placeholder="IMEI (15 adad)" aria-label={`${t.number} IMEI`} value={ed[t.id] ?? ""} onChange={(e) => setEd({ ...ed, [t.id]: e.target.value })} />
                         <button className="btn-primary !px-2 !py-1 text-xs" disabled={busy || (ed[t.id] ?? "").trim().length < 6}>Jorein</button></form>}</td>
@@ -729,7 +730,7 @@ function FleetSetup({ tankers, drivers, onChange }: { tankers: any[]; drivers: a
               <select className="input ml-auto !w-auto !py-1 text-xs" aria-label={`${x.number} driver`} value={x.driver_id ?? ""} disabled={busy}
                 onChange={(e) => patchT(x.id, { driver_id: e.target.value ? Number(e.target.value) : null }, "Driver badal gaya")}>
                 <option value="">— driver nahi —</option>{drivers.map((y: any) => <option key={y.id} value={y.id}>{y.name}</option>)}</select>
-              <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${x.number} list se hatayein? (Purane trips mehfooz rahenge)`)) patchT(x.id, { active: false }, "Tanker hata diya"); }}>hatayein</button>
+              <button className="text-xs text-rose-700 underline" disabled={busy} onClick={async () => { if (await askConfirm(`${x.number} list se hatayein? (Purane trips mehfooz rahenge)`)) patchT(x.id, { active: false }, "Tanker hata diya"); }}>hatayein</button>
               {openT === x.id && <div className="grid w-full gap-2 rounded-lg bg-slate-50 p-2 sm:grid-cols-2">
                 {([["fitness_expiry", "Fitness khatam"], ["permit_expiry", "Route permit khatam"], ["insurance_expiry", "Insurance khatam"]] as const).map(([k, l]) => (
                   <Field key={k} label={l}><input className="input !py-1 text-xs" type="date" defaultValue={x[k] ?? ""} onBlur={(e) => { if ((e.target.value || null) !== (x[k] ?? null)) patchT(x.id, { [k]: e.target.value || null }, "Save"); }} />
@@ -753,7 +754,7 @@ function FleetSetup({ tankers, drivers, onChange }: { tankers: any[]; drivers: a
               {y.phone ? <a className="text-xs text-slate-600 underline" href={`tel:${y.phone}`}>{y.phone}</a> : <span className="text-xs text-slate-400">phone nahi</span>}
               <label className="flex items-center gap-1 text-[11px] text-slate-500">License<input className={`input !w-32 !py-0.5 text-xs ${y.licence_expiry && daysLeft(y.licence_expiry) <= 15 ? "!border-rose-400" : ""}`} type="date" aria-label={`${y.name} license`} defaultValue={y.licence_expiry ?? ""}
                 onBlur={(e) => { if ((e.target.value || null) !== (y.licence_expiry ?? null)) patchD(y.id, { licence_expiry: e.target.value || null }, "Save"); }} /></label>
-              <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${y.name} ko list se hatayein?`)) patchD(y.id, { active: false }, "Driver hata diya"); }}>hatayein</button>
+              <button className="text-xs text-rose-700 underline" disabled={busy} onClick={async () => { if (await askConfirm(`${y.name} ko list se hatayein?`)) patchD(y.id, { active: false }, "Driver hata diya"); }}>hatayein</button>
             </li>))}</ul> : <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Abhi koi driver nahi.</p>}
           <form onSubmit={addDriver} className="mt-2 flex flex-wrap items-end gap-2">
             <Field label="Naam"><input className="input !w-40" required minLength={2} value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></Field>

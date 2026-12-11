@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Plus, Ticket, X, ArrowLeft, Check, Printer, Download } from "lucide-react";
+import { Plus, Ticket, X, ArrowLeft, Check, Printer, Download, FileSpreadsheet } from "lucide-react";
 import { api, linkToken, notifyChanged, useApi } from "../lib/api";
 import { printNow } from "../lib/printNow";
 import { WhatsAppDoc } from "../components/WhatsAppDoc";
@@ -15,6 +15,7 @@ import { activeProducts, PRODUCTS, num, pkr } from "../lib/format";
 import { Field, IdTag, Loading, Modal, PageHeader, useAction, useToast } from "../components/ui";
 import { ProofPhotos, resizeImage, Recognition } from "../components/Capture";
 import { isOffline } from "../lib/offline";
+import { askConfirm } from "../components/Ask";
 
 const Ur = ({ children }: { children: React.ReactNode }) => <span lang="ur" dir="rtl" className="font-urdu font-normal">{children}</span>;
 const pkToday = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
@@ -552,7 +553,7 @@ function PayParchis({ mode, customerId, name, rows, due, onClose, onDone }: { mo
     if (!pick) return;
     if (await run(() => api("/parchi/allocate", { body: { customer_id: customerId, khata_id: pick, parchi_ids: ids } }), (x: any) => `${x.allocated.length} parchi K-${pick} se Paid`)) onDone();
   };
-  const untie = async (k: number) => { if (confirm(`K-${k} ko parchiyon se alag karein? Woh parchiyan phir sab se purani pehle wale hisaab par aa jayengi.`) && await run(() => api(`/parchi/allocate/${k}/clear`, { body: {} }), "Alag kar diya")) pays.reload(); };
+  const untie = async (k: number) => { if (await askConfirm(`K-${k} ko parchiyon se alag karein? Woh parchiyan phir sab se purani pehle wale hisaab par aa jayengi.`) && await run(() => api(`/parchi/allocate/${k}/clear`, { body: {} }), "Alag kar diya")) pays.reload(); };
   return (
     <Modal open onClose={onClose} title={mode === "new" ? `💰 Payment lein · ${name}` : `🔗 Purani payment se jorein · ${name}`}>
       <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm"><b>{rows.length} parchi</b> · baqi <b className="tabular-nums">{pkr(due)}</b>
@@ -701,7 +702,7 @@ function Milan({ customer, setCustomer, toForm }: { customer: string; setCustome
         <Box tone="border-sky-300 bg-sky-50/40" title="Sirf hamare khate mein (customer ki list mein nahi)" n={res.onlyOurs.length} amt={res.onlyOurs.reduce((a: number, m: any) => a + m.amount, 0)}>
           {res.onlyOurs.map((m: any) => <div key={m.id} className="mt-1 text-xs">PR-{m.id} · {dmy(m.parchi_date)} · slip {m.slip_no || "—"} · {m.vehicle_no || "—"} · {pkr(m.amount)}</div>)}</Box>
         <div className="flex flex-wrap justify-end gap-2 print:hidden">
-          <button type="button" className="btn-secondary" onClick={csv}><Download size={15} /> Excel / CSV</button>
+          <button type="button" className="btn-secondary" onClick={csv}><FileSpreadsheet size={15} /> Excel / CSV</button>
           <button type="button" className="btn-primary" onClick={() => printNow({ title: `Parchi milan — ${name}` })}><Printer size={15} /> Print</button>
         </div>
       </div>}
@@ -810,7 +811,7 @@ function Templates({ customerId, current, onClose, onUse }: { customerId: number
         <div key={t.id} className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
           <span className="min-w-0 flex-1 truncate"><b>{t.name}</b> · {t.lines.length} line · <span className="text-xs text-slate-500">{t.lines.map((x: any) => x.vehicle_no).filter(Boolean).slice(0, 4).join(", ")}</span></span>
           <button type="button" className="btn-primary !px-3 !py-1.5 text-sm" onClick={() => onUse(t.lines)}>Lagayein</button>
-          <button type="button" className="text-xs text-rose-600 underline" onClick={async () => { if (confirm(`"${t.name}" template hatayein?`) && await run(() => api(`/parchi/templates/${t.id}`, { method: "DELETE" }), "Hata diya")) reload(); }}>hatayein</button>
+          <button type="button" className="text-xs text-rose-600 underline" onClick={async () => { if (await askConfirm(`"${t.name}" template hatayein?`) && await run(() => api(`/parchi/templates/${t.id}`, { method: "DELETE" }), "Hata diya")) reload(); }}>hatayein</button>
         </div>))}</div> : <p className="text-sm text-slate-500">Is customer ka koi template nahi.</p>}
       <div className="mt-4 rounded-xl bg-slate-50 p-3">
         <div className="text-sm font-semibold">Abhi wali {current.length} line ko template banayein</div>

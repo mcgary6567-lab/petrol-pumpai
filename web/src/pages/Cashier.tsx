@@ -3,9 +3,7 @@ import { askCancel, pinHeader } from "../components/CancelEntry";
 import { FullEditEntry } from "../components/FullEdit";
 import { PrintFooter, PrintHeader } from "../components/Letterhead";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-  ArrowDownCircle, ArrowUpCircle, Ban, Banknote, BookOpenText, Calculator, Check, ChevronLeft, ChevronRight, Download, FileCheck2, HandCoins, Landmark, Pencil, Printer, Search, Users, X,
-} from "lucide-react";
+import { ArrowDownCircle, ArrowUpCircle, Ban, Banknote, BookOpenText, Calculator, Check, ChevronLeft, ChevronRight, FileCheck2, HandCoins, Landmark, Pencil, Printer, Search, Users, X, FileSpreadsheet } from "lucide-react";
 import { api, linkToken, useApi } from "../lib/api";
 import { Badge, Empty, ErrorBox, Field, ListTools, Loading, Modal, PageHeader, useAction, useListFilter, useNewRows } from "../components/ui";
 import { WhatsAppDoc } from "../components/WhatsAppDoc";
@@ -21,6 +19,7 @@ import { OnlineToday } from "../components/OnlineMoney";
 import { DayFeed } from "../components/DayFeed";
 import { useAuth } from "../App";
 import { printNow } from "../lib/printNow";
+import { askConfirm, askText, tell } from "../components/Ask";
 
 const today = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const TABS = [
@@ -82,13 +81,13 @@ function PaymentInbox() {
   const { data, reload } = useApi<any>("/payment-inbox", 60_000);
   const { busy, run } = useAction();
   if (!data || !data.payments.length) return null;
-  const confirm = (p: any) => {
-    const amount = Number(window.prompt(`${p.customer_name} ki payment confirm karein.\nBank/wallet me paisa aaya? Amount likhein:`, p.amount ? String(Math.round(p.amount)) : ""));
+  const confirm = async (p: any) => {
+    const amount = Number(await askText(`${p.customer_name} ki payment confirm karein.\nBank/wallet me paisa aaya? Amount likhein:`, p.amount ? String(Math.round(p.amount)) : "", { title: "Payment confirm", ok: "Khata me jama karein", type: "number", required: true }));
     if (!amount || amount <= 0) return;
     run(() => api(`/payment-inbox/${p.id}/confirm`, { body: { amount, method: p.method ? p.method[0].toUpperCase() + p.method.slice(1) : "Easypaisa" } }), "Khata me jama ho gaya ✅").then((r) => { if (r) reload(); });
   };
-  const reject = (p: any) => {
-    const reason = window.prompt("Reject kyun? (duplicate / galat / paisa nahi aaya)");
+  const reject = async (p: any) => {
+    const reason = await askText("Reject kyun? (duplicate / galat / paisa nahi aaya)", "", { title: "Payment reject", ok: "Reject karein", tone: "danger", minLength: 3 });
     if (reason == null || reason.trim().length < 3) return;
     run(() => api(`/payment-inbox/${p.id}/reject`, { body: { reason: reason.trim() } }), "Reject ho gaya").then((r) => { if (r) reload(); });
   };
@@ -233,7 +232,7 @@ function Desk({ go, onSlip }: { go: (k: string, extra?: Record<string, string>) 
               )}
               {can("cashier.void") && /^(khata|wholesale|other|supplier|expense|staff)$/.test(v.party_type) && v.method !== "Cheque" && !ownedSrc(v.src) && (
                 <button title="Void this voucher (CEO)" aria-label="Void voucher"
-                  onClick={async () => { const a = await askCancel({ title: "Voucher mansookh karein", what: <><b>{pkr(v.amount)}</b> · {v.party_name}{v.method ? ` · ${v.method}` : ""}</>, hint: "Voucher mansookh hoga aur us ka cash/bank ka asar wapas ho jayega. Audit log me record rahega." }); if (a) { await api(`/cashier/vouchers/${v.id}/void`, { body: { reason: a.reason }, headers: pinHeader(a) }).catch((e) => alert(e.message)); reload(); } }}
+                  onClick={async () => { const a = await askCancel({ title: "Voucher mansookh karein", what: <><b>{pkr(v.amount)}</b> · {v.party_name}{v.method ? ` · ${v.method}` : ""}</>, hint: "Voucher mansookh hoga aur us ka cash/bank ka asar wapas ho jayega. Audit log me record rahega." }); if (a) { await api(`/cashier/vouchers/${v.id}/void`, { body: { reason: a.reason }, headers: pinHeader(a) }).catch((e) => tell(e.message)); reload(); } }}
                   className="mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500 hover:bg-rose-100 hover:text-rose-600"><Ban size={15} /></button>
               )}
             </li>
@@ -420,7 +419,7 @@ function MoneyForm({ dir, preset, onDone }: { dir: "in" | "out"; preset: Record<
       ...(canBackdate && f.entry_date ? { entry_date: f.entry_date } : {}),
     };
     const r = await run(() => api(`/cashier/${dir === "in" ? "receive" : "pay"}`, { body }), (x: any) => x.pending ? x.message : `${x.voucher.no} saved · محفوظ`);
-    if (r?.pending) { alert(r.message); return; }
+    if (r?.pending) { tell(r.message); return; }
     if (r) onDone({ ...r, party_type: type, party, cheque: body.cheque, account: picks.data?.accounts?.find((a: any) => a.id === account)?.name ?? null });
   };
 
@@ -870,8 +869,8 @@ function Handover() {
                 {s.handover_ack_at
                   ? <span className="mt-0.5 block text-xs font-medium text-emerald-700">✓ {s.attendant} ne sign kiya · <Ur>تصدیق شدہ</Ur></span>
                   : <span className="mt-0.5 flex flex-wrap gap-1.5">
-                      <button className="rounded-md bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white" onClick={() => { if (confirm(`${s.attendant}: aap taeed karte hain ke aap ne ${pkr(s.handed_amount)} diye?`)) run(() => api(`/cashier/handovers/${s.id}/confirm`, { body: { agree: true } }), "Sign ho gaya").then(reload); }}>Theek hai, sign</button>
-                      <button className="rounded-md bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-700" onClick={() => { const n = prompt("Ikhtilaf — kitna diya tha / kya masla hai?") ?? ""; run(() => api(`/cashier/handovers/${s.id}/confirm`, { body: { agree: false, note: n || null } }), "Ikhtilaf darj — manager ko bheja").then(reload).catch(() => reload()); }}>Ikhtilaf</button>
+                      <button className="rounded-md bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white" onClick={async () => { if (await askConfirm(`${s.attendant}: aap taeed karte hain ke aap ne ${pkr(s.handed_amount)} diye?`, { title: "Cash handover par sign", ok: "Haan, sign karein" })) run(() => api(`/cashier/handovers/${s.id}/confirm`, { body: { agree: true } }), "Sign ho gaya").then(reload); }}>Theek hai, sign</button>
+                      <button className="rounded-md bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-700" onClick={async () => { const n = await askText(`${s.attendant} · Shift #${s.id}: cashier ne ${pkr(s.handed_amount)} likhe hain.\nIkhtilaf — aap ne kitna diya tha / kya masla hai?`, "", { title: "Ikhtilaf darj karein", ok: "Ikhtilaf bhejein", cancel: "Wapas", tone: "danger", minLength: 3, placeholder: "maslan: main ne 25,000 diye the", hint: "Yeh manager / CEO ko bheja jayega. Wapas dabane par kuch darj nahi hoga." }); if (n == null) return; run(() => api(`/cashier/handovers/${s.id}/confirm`, { body: { agree: false, note: n || null } }), "Ikhtilaf darj — manager ko bheja").then(reload).catch(() => reload()); }}>Ikhtilaf</button>
                     </span>}
               </span>
               <span className="shrink-0 text-right"><b className="tabular-nums">{pkr(s.handed_amount)}</b>{diff !== 0 && <span className={`block text-xs ${diff < 0 ? "text-red-600" : "text-emerald-700"}`}>{diff < 0 ? "short" : "over"} {pkr(Math.abs(diff))}</span>}</span>
@@ -931,7 +930,7 @@ function Vouchers({ onSlip }: { onSlip: (v: any) => void }) {
               )}
               {!v.voided && can("cashier.void") && /^(khata|wholesale|other|supplier|expense|staff)$/.test(v.party_type) && v.method !== "Cheque" && !ownedSrc(v.src) && (
                 <button title="Void this voucher (CEO)" aria-label="Void voucher"
-                  onClick={async () => { const a = await askCancel({ title: "Voucher mansookh karein", what: <><b>{pkr(v.amount)}</b> · {v.party_name}{v.method ? ` · ${v.method}` : ""}</>, hint: "Voucher mansookh hoga aur us ka cash/bank ka asar wapas ho jayega. Audit log me record rahega." }); if (a) { await api(`/cashier/vouchers/${v.id}/void`, { body: { reason: a.reason }, headers: pinHeader(a) }).catch((e) => alert(e.message)); reload(); } }}
+                  onClick={async () => { const a = await askCancel({ title: "Voucher mansookh karein", what: <><b>{pkr(v.amount)}</b> · {v.party_name}{v.method ? ` · ${v.method}` : ""}</>, hint: "Voucher mansookh hoga aur us ka cash/bank ka asar wapas ho jayega. Audit log me record rahega." }); if (a) { await api(`/cashier/vouchers/${v.id}/void`, { body: { reason: a.reason }, headers: pinHeader(a) }).catch((e) => tell(e.message)); reload(); } }}
                   className="mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500 hover:bg-rose-100 hover:text-rose-600"><Ban size={15} /></button>
               )}
             </li>
@@ -985,7 +984,7 @@ function DayBook() {
           <button className="btn-secondary min-h-10 !px-2" aria-label="Next day" disabled={isToday} onClick={() => setDate(shiftDay(date, 1))}><ChevronRight size={18} /></button>
         </div>
         {!isToday && <button className="btn-secondary min-h-10 !px-3 text-sm" onClick={() => setDate(today())}>Today<span className="hidden sm:inline"> · <Ur>آج</Ur></span></button>}
-        <a className="btn-secondary min-h-10 !px-3 sm:ml-auto" href={`/api/cashier/daybook.csv?date=${date}&token=${linkToken()}`}><Download size={15} /><span className="hidden sm:inline"> Excel / CSV</span></a>
+        <a className="btn-secondary min-h-10 !px-3 sm:ml-auto" href={`/api/cashier/daybook.csv?date=${date}&token=${linkToken()}`}><FileSpreadsheet size={15} /><span className="hidden sm:inline"> Excel / CSV</span></a>
         <button className="btn-secondary min-h-10 !px-3" aria-label="Print" onClick={() => printNow()}><Printer size={15} /><span className="hidden sm:inline"> Print · <Ur>پرنٹ</Ur></span></button>
       </div>
       {error && <ErrorBox error={error} />}

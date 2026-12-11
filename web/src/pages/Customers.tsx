@@ -24,6 +24,7 @@ import { AccountPicker } from "../components/BankParts";
 import { KhataVoice } from "../components/KhataVoice";
 import { Ur } from "../components/VoiceShell";
 import { useMovable, ShiftPaymentButton, LinkedClientChip } from "../components/PartyShift";
+import { askConfirm, askText } from "../components/Ask";
 
 const SEGMENTS = ["", "VIP", "Regular", "At risk", "New", "Fleet", "Agri", "Institution"];
 const segTone: Record<string, string> = { VIP: "violet", Regular: "green", "At risk": "red", New: "blue", Fleet: "amber", Agri: "amber", Institution: "blue" };
@@ -227,7 +228,7 @@ function CustomerDetail({ id, onClose, onChanged }: { id: string; onClose: () =>
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
             {phone(c.phone)} · {c.type} · {c.city ?? "—"} {c.segment && <Badge tone={segTone[c.segment]}>{c.segment}</Badge>} {!c.opt_in && <Badge tone="slate">Opted out</Badge>} {!c.active && <Badge tone="slate">Archived</Badge>}
             {can("customers.edit") && <button className="ml-auto min-h-9 px-1 text-xs text-brand-600 hover:underline" onClick={() => setEdit(true)}><Pencil size={12} className="inline" /> Edit</button>}
-            {can("customers.edit") && <button className="min-h-9 px-1 text-xs text-slate-500 hover:underline" disabled={busy} onClick={() => confirm(c.active ? `Archive ${c.name}? They leave the POS, lists and campaigns; their history stays. Khata must be settled first.` : `Bring ${c.name} back?`) && run(() => api(`/customers/${c.id}/archive`, { body: { archived: !!c.active } }), c.active ? "Archived" : "Restored").then(() => { refresh(); onChanged(); })}>{c.active ? "Archive" : "Restore"}</button>}
+            {can("customers.edit") && <button className="min-h-9 px-1 text-xs text-slate-500 hover:underline" disabled={busy} onClick={async () => await askConfirm(c.active ? `Archive ${c.name}? They leave the POS, lists and campaigns; their history stays. Khata must be settled first.` : `Bring ${c.name} back?`) && run(() => api(`/customers/${c.id}/archive`, { body: { archived: !!c.active } }), c.active ? "Archived" : "Restored").then(() => { refresh(); onChanged(); })}>{c.active ? "Archive" : "Restore"}</button>}
             <PartyAdmin kind="customer" id={c.id} name={c.name} backTo="/customers" onDone={onChanged} className="!min-h-9 !px-2 !py-1 !text-xs" />
           </div>
           <LinkedClientChip customerId={c.id} />
@@ -332,11 +333,11 @@ function CustomerDetail({ id, onClose, onChanged }: { id: string; onClose: () =>
               <h3 className="mb-2 flex items-center gap-1 text-sm font-semibold"><Car size={14} /> Vehicles</h3>
               <div className="flex flex-wrap gap-2">{c.vehicles.map((v: any) => (
                 <span key={v.id} className="badge gap-1 bg-slate-100 text-slate-700">{v.plate_no} {v.fuel && `· ${v.fuel}`}
-                  {can("customers.edit") ? <button className="min-h-9 px-1 text-brand-700 underline sm:min-h-0" title="Daily litre limit" onClick={() => {
-                    const x = prompt(`Daily litre limit for ${v.plate_no} (empty = no limit)`, v.daily_limit_l ?? "");
+                  {can("customers.edit") ? <button className="min-h-9 px-1 text-brand-700 underline sm:min-h-0" title="Daily litre limit" onClick={async () => {
+                    const x = await askText(`Daily litre limit for ${v.plate_no} (empty = no limit)`, v.daily_limit_l ?? "");
                     if (x !== null) run(() => api(`/customers/${c.id}/vehicles/${v.id}`, { method: "PATCH", body: { fuel: v.fuel ?? null, daily_limit_l: Number(x) > 0 ? Number(x) : null } }), "Limit saved").then(reload);
                   }}>{v.daily_limit_l ? `${v.daily_limit_l} L/day` : "no limit"}</button> : v.daily_limit_l ? `· ${v.daily_limit_l} L/day` : null}
-                  {can("customers.edit") && <button aria-label={`Remove ${v.plate_no}`} className="min-h-9 min-w-9 text-base text-slate-400 hover:text-red-600 sm:min-h-0 sm:min-w-0 sm:text-xs" onClick={() => confirm(`Remove ${v.plate_no}?`) && run(() => api(`/customers/${c.id}/vehicles/${v.id}`, { method: "DELETE" }), "Vehicle removed").then(reload)}>×</button>}
+                  {can("customers.edit") && <button aria-label={`Remove ${v.plate_no}`} className="min-h-9 min-w-9 text-base text-slate-400 hover:text-red-600 sm:min-h-0 sm:min-w-0 sm:text-xs" onClick={async () => await askConfirm(`Remove ${v.plate_no}?`) && run(() => api(`/customers/${c.id}/vehicles/${v.id}`, { method: "DELETE" }), "Vehicle removed").then(reload)}>×</button>}
                 </span>))}</div>
               <form className="mt-2 grid grid-cols-2 gap-2 sm:flex" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api(`/customers/${c.id}/vehicles`, { body: { plate_no: plate, fuel: vfuel || null, daily_limit_l: Number(vlimit) > 0 ? Number(vlimit) : null } }), c.credit_limit > 0 ? "Vehicle added — salesmen notified" : "Vehicle added")) { setPlate(""); setVlimit(""); reload(); } }}>
                 <input className="input col-span-2" placeholder="LEA-1234" value={plate} onChange={(e) => setPlate(e.target.value)} />

@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ResponsiveContainer, ComposedChart, Bar, Line, LineChart, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from "recharts";
-import { Download, Printer, ArrowDownLeft, ArrowUpRight, TrendingUp, TrendingDown, Minus, Send } from "lucide-react";
+import { Printer, ArrowDownLeft, ArrowUpRight, TrendingUp, TrendingDown, Minus, Send, FileSpreadsheet } from "lucide-react";
 import { api, useApi } from "../lib/api";
 import { Badge, Empty, ErrorBox, Loading, SearchBar, Stat, matchQuery, useAction } from "../components/ui";
 import { Ur } from "../components/VoiceShell";
@@ -185,7 +185,7 @@ export default function Reports() {
         <div className="flex gap-1">{PRESETS.map((p) => (
           <button key={p.key} onClick={() => setPreset(p.key)} className={`min-h-7 rounded-md border px-2 py-1 text-xs ${preset === p.key ? "border-brand-600 bg-brand-50 font-semibold text-brand-700" : "border-slate-200 bg-white hover:bg-slate-50"}`}>{p.label}</button>
         ))}</div>
-        <button className="btn-secondary" disabled={!r} onClick={() => downloadCsv(`pumpai-${tab}-${from.slice(0, 10)}_${to.slice(0, 10)}`, tables)} title="Excel / CSV"><Download size={15} /><span className="hidden sm:inline"> Excel</span></button>
+        <button className="btn-secondary" disabled={!r} onClick={() => downloadCsv(`pumpai-${tab}-${from.slice(0, 10)}_${to.slice(0, 10)}`, tables)} title="Excel / CSV"><FileSpreadsheet size={15} /><span className="hidden sm:inline"> Excel</span></button>
         <button className="btn-secondary" disabled={!r || wa.busy} onClick={() => wa.run(() => api("/reports/whatsapp", { body: { from, to } }), (x: any) => x.simulated ? "WhatsApp abhi set nahi — Settings me connect karein" : `Owner ko WhatsApp bhej diya (${x.to})`)}><Send size={15} /><span className="hidden sm:inline"> WhatsApp</span></button>
         <button className="btn-primary" onClick={() => printNow()}><Printer size={15} /> Print / PDF</button>
       </ErpBar>

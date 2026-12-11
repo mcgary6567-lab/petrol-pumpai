@@ -4,6 +4,7 @@ import { api, useApi } from "../lib/api";
 import { useAuth } from "../App";
 import { pkr, dt } from "../lib/format";
 import { Modal } from "./ui";
+import { askConfirm } from "./Ask";
 
 /** Same person, two accounts: who may link them and shift a payment across. */
 export function useCanShift() {
@@ -75,7 +76,7 @@ export function KhataLink({ clientId, onChange }: { clientId: number; onChange?:
     <div className="flex flex-wrap items-center gap-2 text-xs print:hidden">
       {k ? <>
         <span className="rounded-full bg-violet-50 px-2 py-1 text-violet-800 ring-1 ring-violet-200">🔗 Khata bhi: <Link className="font-semibold hover:underline" to={`/customers/${k.id}`}>{k.name}</Link></span>
-        <button className="text-slate-500 hover:underline" onClick={() => { if (confirm("Khata se link hata dein?")) save(null); }}>link hatayen</button>
+        <button className="text-slate-500 hover:underline" onClick={async () => { if (await askConfirm("Khata se link hata dein?")) save(null); }}>link hatayen</button>
       </> : <button className="btn-secondary !py-1 text-xs" onClick={() => setPick(true)}>🔗 Khata se jorein</button>}
       {err && <span className="text-red-700">{err}</span>}
       {pick && (

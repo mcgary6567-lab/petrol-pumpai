@@ -5,6 +5,7 @@ import { Badge, Empty, Field, Loading, Modal, Pager, PageHeader, PhoneInput, Sea
 import { useAuth, ROLE_LABEL } from "../App";
 import { ago } from "../lib/format";
 import { Sessions } from "../components/Sessions";
+import { askConfirm } from "../components/Ask";
 
 const ROLE_INFO: Record<string, { icon: any; tone: string; text: string }> = {
   admin: { icon: ShieldCheck, tone: "violet", text: "CEO / owner. Full system access: users, settings, credit limits, all stations and reports." },
@@ -53,7 +54,7 @@ export default function Users() {
   const stations = useApi<any[]>("/stations");
   const { user: me } = useAuth();
   const { busy, run } = useAction();
-  const signOut = (u: U) => { if (confirm(`Sign ${u.name} out of every phone and browser?`)) run(() => api(`/users/${u.id}/sign-out`, { body: {} }), `${u.name} signed out everywhere`); };
+  const signOut = async (u: U) => { if (await askConfirm(`Sign ${u.name} out of every phone and browser?`)) run(() => api(`/users/${u.id}/sign-out`, { body: {} }), `${u.name} signed out everywhere`); };
   const [editing, setEditing] = useState<Partial<U> | null>(null);
   const [pinFor, setPinFor] = useState<U | null>(null);
   const [uq, setUq] = useState("");
@@ -100,7 +101,7 @@ export default function Users() {
               <button className="btn-secondary min-h-9 !px-3 !py-1 text-xs" onClick={() => setEditing(u)}><Pencil size={14} /> Edit</button>
               {u.id !== me?.id && <>
                 <button className="btn-secondary min-h-9 !px-3 !py-1 text-xs" disabled={busy} onClick={() => run(() => api(`/users/${u.id}`, { method: "PATCH", body: { active: !u.active } }), u.active ? `${u.name} disabled` : `${u.name} enabled`).then(reload)}>{u.active ? "Disable" : "Enable"}</button>
-                <button className="btn-secondary min-h-9 !px-3 !py-1 text-red-600" aria-label="Delete" disabled={busy} onClick={() => confirm(`Delete ${u.name}? This cannot be undone.`) && run(() => api(`/users/${u.id}`, { method: "DELETE" }), "User deleted").then(reload)}><Trash2 size={14} /></button>
+                <button className="btn-secondary min-h-9 !px-3 !py-1 text-red-600" aria-label="Delete" disabled={busy} onClick={async () => await askConfirm(`Delete ${u.name}? This cannot be undone.`) && run(() => api(`/users/${u.id}`, { method: "DELETE" }), "User deleted").then(reload)}><Trash2 size={14} /></button>
               </>}
             </div>
           </li>
@@ -130,7 +131,7 @@ export default function Users() {
                           {u.active ? "Disable" : "Enable"}
                         </button>
                         <button className="btn-secondary !px-2 !py-1 text-red-600" title="Delete" disabled={busy}
-                          onClick={() => confirm(`Delete ${u.name}? This cannot be undone.`) && run(() => api(`/users/${u.id}`, { method: "DELETE" }), "User deleted").then(reload)}>
+                          onClick={async () => await askConfirm(`Delete ${u.name}? This cannot be undone.`) && run(() => api(`/users/${u.id}`, { method: "DELETE" }), "User deleted").then(reload)}>
                           <Trash2 size={14} />
                         </button>
                       </>
@@ -147,7 +148,7 @@ export default function Users() {
       <div className="card flex flex-wrap items-center gap-3 p-4">
         <ShieldCheck size={20} className="shrink-0 text-slate-600" />
         <div className="min-w-0 flex-1 text-sm"><b>Shared tablets (PIN sign-in)</b><span className="block text-slate-500">A tablet is linked when the owner or a manager signs in on it once. Lost a tablet or changed staff? Unlink them all — each needs an owner / manager sign-in again.</span></div>
-        <button className="btn-secondary min-h-9" disabled={busy} onClick={() => { if (confirm("Unlink every tablet? Staff will need an owner / manager sign-in on each tablet again.")) run(() => api("/security/unlink-devices", { body: {} }), "All tablets unlinked"); }}>Unlink all tablets</button>
+        <button className="btn-secondary min-h-9" disabled={busy} onClick={async () => { if (await askConfirm("Unlink every tablet? Staff will need an owner / manager sign-in on each tablet again.")) run(() => api("/security/unlink-devices", { body: {} }), "All tablets unlinked"); }}>Unlink all tablets</button>
       </div>
       <Sessions />
       <RoleMatrix data={data} onChanged={reload} />
@@ -280,7 +281,7 @@ function RoleMatrix({ data, onChanged }: { data: any; onChanged: () => void }) {
       <div className="flex flex-wrap items-center justify-between gap-2 p-4 pb-2">
         <div><h2 className="font-semibold">What each role can do · <span lang="ur" className="font-urdu">کون کیا کر سکتا ہے</span></h2>
           <p className="text-xs text-slate-500">Tap a box to give ✓ or take away ✗ a right. Changes work at once (the person may need to refresh). The admin (owner) always has everything.</p></div>
-        {changed > 0 && <button className="btn-secondary text-sm" onClick={async () => { if (!confirm("Put every role back to the standard rights?")) return; const r: any = await run(() => api("/roles/permissions/reset", { body: {} }), "Back to the standard rights"); if (r) { setPerms(r.permissions); onChanged(); refresh?.(); } }}>Reset to standard ({changed} changed)</button>}
+        {changed > 0 && <button className="btn-secondary text-sm" onClick={async () => { if (!await askConfirm("Put every role back to the standard rights?")) return; const r: any = await run(() => api("/roles/permissions/reset", { body: {} }), "Back to the standard rights"); if (r) { setPerms(r.permissions); onChanged(); refresh?.(); } }}>Reset to standard ({changed} changed)</button>}
       </div>
       <div className="flex gap-1 overflow-x-auto px-4 pb-2">
         {[null, ...data.roles.filter((r: string) => r !== "admin")].map((r: string | null) => (

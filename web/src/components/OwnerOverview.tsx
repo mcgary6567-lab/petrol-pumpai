@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertTriangle, ArrowDownCircle, ArrowUpCircle, Banknote, Landmark, Scale, TrendingUp, Users, FileCheck2, ChevronDown, Receipt, ArrowUpRight, ArrowDownRight, Fuel, Wallet, Coins, PiggyBank } from "lucide-react";
 import { useApi } from "../lib/api";
-import { Loading, CountUp, pkDay } from "./ui";
+import { Loading, CountUp, Modal, pkDay } from "./ui";
 import { Ur } from "./VoiceShell";
 import { BankLogo } from "./BankParts";
 import { ModuleFeeds } from "./DayFeed";
@@ -20,17 +20,53 @@ const Row = ({ label, ur, v, to, tone = "", note }: { label: string; ur: string;
   return to ? <Link to={to} className="block rounded-lg px-1 -mx-1 hover:bg-slate-50">{body}</Link> : body;
 };
 
+/**
+ * "With salesmen" opened up: who is holding cash right now. Only cash NOT yet in the office counts — a closed shift whose
+ * cash was counted / handed over is already inside "Office cash", so it is not repeated here (that is why this can be 0
+ * while the Shifts page shows a long list of old shifts).
+ */
+function WithSalesmen({ m, onClose }: { m: any; onClose: () => void }) {
+  const parts: any[] = m.with_salesmen_parts ?? [];
+  const dt = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("en-PK", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+  return (
+    <Modal open onClose={onClose} title="Salesmen ke paas abhi cash · سیلزمین کے پاس">
+      <div className="space-y-3 text-sm">
+        <div className="flex items-baseline justify-between rounded-xl bg-slate-50 p-3"><span className="text-slate-600">Abhi salesmen ke paas</span><b className="text-xl tabular-nums">{pkr(m.with_salesmen)}</b></div>
+        {parts.length ? (
+          <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {parts.map((p) => (
+              <li key={`${p.kind}-${p.shift_id}`} className="flex items-center justify-between gap-2 px-3 py-2">
+                <span className="min-w-0"><b>{p.attendant ?? "—"}</b> · Shift #{p.shift_id}
+                  <span className="block text-xs text-slate-500">{p.kind === "open" ? `Shift khuli hai · ${dt(p.since)} se · ab tak ki cash sale` : `Shift band · ${dt(p.since)} · cash abhi cashier ko jama nahi hua`}{p.station ? ` · ${p.station}` : ""}</span></span>
+                <b className="shrink-0 tabular-nums">{pkr(p.amount)}</b>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="rounded-xl border border-slate-200 p-3 text-slate-600">Is waqt koi shift khuli nahi aur kisi band shift ka cash baqi nahi.</p>}
+        <p className="rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+          <b>Yeh raqam kaise banti hai:</b> khuli shift me ab tak ki cash sale{m.handover_mode ? " + woh band shifts jin ka cash abhi cashier ko jama nahi hua" : ""}.
+          Jo shift band ho kar cash {m.handover_mode ? "cashier ko jama" : "gin kar office me"} ho chuka, woh <b>Office cash ({pkr(m.office_cash)})</b> me shamil hai — is liye yahan dobara nahi aata.
+          Shifts page par jo "Cash to hand over" ki list hai woh purani band shifts ka record hai, abhi ka baqaya nahi.
+        </p>
+        <div className="flex justify-end gap-2"><Link to="/shifts" className="btn-secondary">Sab shifts dekhein</Link><button className="btn-primary" onClick={onClose}>Theek hai</button></div>
+      </div>
+    </Modal>
+  );
+}
+
 /** The owner's first look: where the money is, who owes what, today across every module, and this month's profit. */
 export function OwnerOverview() {
   const { can } = useAuth();
   const { data, reload } = useApi<any>("/owner/overview", 300_000);
   const nav = useNavigate();
   const [shopLoss, setShopLoss] = useState(false);
+  const [withSm, setWithSm] = useState(false);
   const { modules } = useAuth();
   if (!data) return <div className="card"><Loading /></div>;
   const m = data.money, o = data.owed_to_us, w = data.we_owe, t = data.today, mo = data.month;
   return (
     <div className="space-y-4">
+      {withSm && <WithSalesmen m={m} onClose={() => setWithSm(false)} />}
       <VitalsStrip data={data} m={m} o={o} w={w} t={t} mo={mo} />
       {/* where the money is */}
       <div className="overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 to-slate-700 p-4 text-white shadow">
@@ -38,7 +74,7 @@ export function OwnerOverview() {
         <div className="text-3xl font-bold tabular-nums sm:text-3xl"><CountUp value={m.total} format={pkr} /></div>
         <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
           <Link to="/cash" className="rounded-xl bg-white/10 p-2 hover:bg-white/15"><div className="text-xs opacity-80">Office cash · <Ur>نقد</Ur></div><Amt v={m.office_cash} /></Link>
-          <Link to="/shifts" className="rounded-xl bg-white/10 p-2 hover:bg-white/15"><div className="text-xs opacity-80">With salesmen · <Ur>سیلزمین</Ur></div><Amt v={m.with_salesmen} /></Link>
+          <button type="button" onClick={() => setWithSm(true)} className="rounded-xl bg-white/10 p-2 text-left hover:bg-white/15" title="Kis salesman ke paas abhi kitna cash hai"><div className="text-xs opacity-80">With salesmen · <Ur>سیلزمین</Ur></div><Amt v={m.with_salesmen} /></button>
           <Link to="/cash" className="rounded-xl bg-white/10 p-2 hover:bg-white/15"><div className="text-xs opacity-80">Banks · <Ur>بینک</Ur></div><Amt v={m.banks} /></Link>
         </div>
         {m.cheques_in.n > 0 && <Link to="/cashier?tab=cheques" className="mt-2 flex items-center gap-1.5 text-xs opacity-90 hover:underline"><FileCheck2 size={14} /> + {pkr(m.cheques_in.amount)} in {m.cheques_in.n} cheque{m.cheques_in.n === 1 ? "" : "s"} not cleared yet · <Ur>چیک ابھی کلیئر نہیں</Ur></Link>}

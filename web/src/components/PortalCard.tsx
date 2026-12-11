@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Copy, ExternalLink, KeyRound, Send } from "lucide-react";
 import { api, useApi } from "../lib/api";
 import { Badge, useAction, useToast } from "./ui";
+import { askConfirm } from "./Ask";
 
 /** Copy text, with a fallback for browsers that block the clipboard API (http, old WebViews). */
 export async function copyText(text: string) {
@@ -26,7 +27,7 @@ export function PortalCard({ base, name, phone, canManage }: { base: string; nam
   if (!data) return null;
   const copy = async (text: string, what: string) => { const ok = await copyText(text); toast(ok ? "ok" : "err", ok ? `${what} copied ✓` : "Could not copy — select and copy by hand"); };
   const act = async (path: string, ok: string, ask?: string) => {
-    if (ask && !confirm(ask)) return;
+    if (ask && !await askConfirm(ask)) return;
     if (await run(() => api(`${base}/${path}`, { body: {} }), ok)) { reload(); if (path === "new") setShowPin(true); }
   };
   return (

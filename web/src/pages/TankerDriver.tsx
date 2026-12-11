@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { EXP_KIND, photoToDataUrl } from "../components/TankerPro";
+import { askConfirm } from "../components/Ask";
 
 type Pt = { lat: number; lng: number; acc: number | null; speed: number | null; at: string };
 const SEND_EVERY_MS = 60_000;
@@ -75,7 +76,7 @@ export default function TankerDriver() {
 
   const begin = async () => { setBusy(true); try { setTrip(await api(`/track/${token}/start`, { body: {} })); start(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); } };
   const arrive = async () => {
-    if (!window.confirm("Pohanch gaye? Trip band ho jayega.")) return;
+    if (!await askConfirm("Pohanch gaye? Trip band ho jayega.")) return;
     setBusy(true);
     try { if (latest.current) writeQ(token, [...readQ(token), { ...latest.current, at: new Date().toISOString() }]); await flush(); setTrip(await api(`/track/${token}/arrive`, { body: {} })); stop(); }
     catch (e: any) { setErr(e.message); } finally { setBusy(false); }

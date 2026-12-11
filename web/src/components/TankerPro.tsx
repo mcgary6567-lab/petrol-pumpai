@@ -9,6 +9,7 @@ import { api, useApi } from "../lib/api";
 import { Field, Modal, useAction, useToast } from "./ui";
 import { PhotoThumb } from "./Capture";
 import { num, pkr } from "../lib/format";
+import { askConfirm, askText } from "./Ask";
 const TankerMap = lazy(() => import("./TankerMap"));
 
 export const EXP_KIND: Record<string, string> = { toll: "🛣 Toll", food: "🍽 Khana", parking: "🅿️ Parking", repair: "🔧 Marammat", police: "👮 Challan / police", loading: "⛽ Loading", other: "🧾 Doosra" };
@@ -213,7 +214,7 @@ export function MaintSetup({ tankers, maint, onChange }: { tankers: any[]; maint
           <span className={`ml-auto rounded-full px-2 py-0.5 text-xs font-semibold ${m.left_km < 0 ? "bg-rose-100 text-rose-700" : m.left_km <= Math.max(200, m.every_km * 0.05) ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"}`}>
             {m.left_km < 0 ? `${num(-m.left_km)} km upar` : `${num(m.left_km)} km baqi`}</span>
           <button className="btn-secondary !px-2 !py-1 text-xs" disabled={busy} onClick={() => run(() => api(`/tanker-fleet/maint/${m.id}/done`, { body: {} }), "Ho gaya — ginti dobara shuru").then(onChange)}>✓ Ho gaya</button>
-          <button className="text-xs text-rose-700 underline" disabled={busy} onClick={() => { if (window.confirm(`${m.item} hatayein?`)) run(() => api(`/tanker-fleet/maint/${m.id}/remove`, { body: {} }), "Hata diya").then(onChange); }}>hatayein</button>
+          <button className="text-xs text-rose-700 underline" disabled={busy} onClick={async () => { if (await askConfirm(`${m.item} hatayein?`)) run(() => api(`/tanker-fleet/maint/${m.id}/remove`, { body: {} }), "Hata diya").then(onChange); }}>hatayein</button>
         </li>))}</ul> : <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Abhi koi item nahi.</p>}
       <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); run(() => api("/tanker-fleet/maint", { body: { tanker_id: Number(f.tanker_id), item: f.item, every_km: Number(f.every_km), done_ago_km: Number(f.done_ago_km) || 0 } }), "Add ho gaya").then((r) => { if (r) onChange(); }); }}>
         <Field label="Tanker"><select className="input !w-auto" required value={f.tanker_id} onChange={(e) => setF({ ...f, tanker_id: e.target.value })}><option value="">—</option>{tankers.map((t) => <option key={t.id} value={t.id}>{t.number}</option>)}</select></Field>
@@ -232,8 +233,8 @@ export function Hotspots({ places, onChange }: { places: any[]; onChange: () => 
   const [days, setDays] = useState(90);
   const { data, reload } = useApi<any>(`/tanker-hotspots?days=${days}`);
   const { run, busy } = useAction();
-  const mark = (s: any) => {
-    const name = window.prompt("Is jagah ka naam (maslan: Shan dhaba, toll plaza)?");
+  const mark = async (s: any) => {
+    const name = await askText("Is jagah ka naam (maslan: Shan dhaba, toll plaza)?");
     if (!name || name.trim().length < 2) return;
     run(() => api("/tanker-places", { body: { name: name.trim(), kind: "other", lat: s.lat, lng: s.lng, radius_m: 300 } }), "Theek jagah save — ab yahan rukna anjaan nahi").then(() => { reload(); onChange(); });
   };

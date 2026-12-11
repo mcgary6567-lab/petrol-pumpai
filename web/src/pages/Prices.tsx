@@ -4,6 +4,7 @@ import { Tv, ExternalLink } from "lucide-react";
 import { Loading, Pager, PageHeader, useAction, usePaged } from "../components/ui";
 import { PRODUCTS, dt, pkr } from "../lib/format";
 import { useAuth } from "../App";
+import { tell } from "../components/Ask";
 
 export default function Prices() {
   const { data, reload } = useApi<any>("/prices");
@@ -173,7 +174,7 @@ function TvBoard({ canEdit }: { canEdit: boolean }) {
           <option value="">All products</option>{(stations.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
         {link.data && <a className="btn-primary" href={link.data.url} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open board</a>}
-        {link.data && <button className="btn-secondary" onClick={() => navigator.clipboard?.writeText(link.data.url).then(() => alert("Link copied — open it on the TV's browser"))}>Copy link</button>}
+        {link.data && <button className="btn-secondary" onClick={() => navigator.clipboard?.writeText(link.data.url).then(() => tell("Link copied — open it on the TV's browser"))}>Copy link</button>}
       </div>
       <p className="mt-1 text-xs text-slate-500">Open this link once on the TV / LED screen (smart TV browser or a small Android box). Prices update by themselves within 20 seconds of a change.</p>
       {canEdit && <div className="mt-3 flex flex-col gap-2 sm:flex-row">

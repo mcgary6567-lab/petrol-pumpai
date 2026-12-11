@@ -4,6 +4,7 @@ import { Trash2, Merge } from "lucide-react";
 import { api, useApi } from "../lib/api";
 import { ErrorBox, Modal, useAction } from "./ui";
 import { useAuth } from "../App";
+import { askConfirm } from "./Ask";
 
 export type PartyKind = "customer" | "client" | "supplier" | "thekedar";
 const LABEL: Record<PartyKind, string> = { customer: "customer", client: "client", supplier: "supplier", thekedar: "thekedar" };
@@ -105,7 +106,7 @@ function MergeModal({ kind, id, name, onClose, onDone }: { kind: PartyKind; id: 
         <div className="flex justify-end gap-2">
           <button className="btn-secondary" onClick={onClose}>Cancel</button>
           <button className="btn-primary" disabled={busy || !pick} onClick={async () => {
-            if (!pick || !confirm(`"${name}" ko "${pick.name}" me merge karein? "${name}" khatam ho jayega, saari entries "${pick.name}" ke naam ho jayengi.`)) return;
+            if (!pick || !await askConfirm(`"${name}" ko "${pick.name}" me merge karein? "${name}" khatam ho jayega, saari entries "${pick.name}" ke naam ho jayengi.`)) return;
             const r: any = await run(() => api(`/parties/${kind}/${id}/merge`, { body: { into: pick.id } }), (x: any) => `${x.total} entries "${x.into.name}" me chali gayin`);
             if (r) onDone();
           }}><Merge size={15} /> Merge karein{pick ? ` → ${pick.name}` : ""}</button>

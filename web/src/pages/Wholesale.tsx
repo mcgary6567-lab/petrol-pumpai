@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { askCancel, pinHeader, } from "../components/CancelEntry";
 import { useMovable, ShiftPaymentButton, KhataLink } from "../components/PartyShift";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Plus, Search, Truck, Wallet, Undo2, SlidersHorizontal, Download, Printer, Ban, ArrowLeft, Pencil, Send, Receipt, ReceiptText, Eye } from "lucide-react";
+import { Plus, Search, Truck, Wallet, Undo2, SlidersHorizontal, Printer, Ban, ArrowLeft, Pencil, Send, Receipt, ReceiptText, Eye, FileSpreadsheet } from "lucide-react";
 import { ImportExport } from "../components/ImportExport";
 import { PrintListButton } from "../components/PrintList";
 import { PartyAdmin } from "../components/PartyAdmin";
@@ -33,6 +33,7 @@ import { Client360, ClientVehicles } from "../components/WholesaleClient360";
 import { voucherNo } from "../components/WholesaleLedger";
 import { LateBadge } from "../components/LateBadge";
 import { printNow } from "../lib/printNow";
+import { askConfirm, tell } from "../components/Ask";
 const Ur = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => <span lang="ur" dir="rtl" className={`font-urdu ${className}`}>{children}</span>;
 
 const TYPE: Record<string, { label: string; tone: string }> = {
@@ -142,7 +143,7 @@ function RateHistoryModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal open onClose={onClose} title="Rate change history · ریٹ کی تاریخ" wide>
       <ListTools q={q} onQ={setQ} placeholder="Client / fuel… · کلائنٹ یا پٹرول" shown={rows.length} total={data?.length ?? 0}
-        right={<a className="btn-secondary min-h-9" href={`/api/wholesale/rate-history.csv?token=${linkToken()}`}><Download size={15} /> Excel / CSV</a>} />
+        right={<a className="btn-secondary min-h-9" href={`/api/wholesale/rate-history.csv?token=${linkToken()}`}><FileSpreadsheet size={15} /> Excel / CSV</a>} />
       {!data ? <Loading /> : !data.length ? <Empty>Abhi tak koi rate change nahi</Empty> : !rows.length ? <Empty>Kuch nahi mila · کچھ نہیں ملا</Empty> : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -482,7 +483,7 @@ function ClientDetail({ id }: { id: string }) {
           <h2 className="col-span-2 mr-auto font-semibold">Account statement · <Ur>کھاتہ</Ur></h2>
           <Field label="From"><input className="input" type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></Field>
           <Field label="To"><input className="input" type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
-          <a className="btn-secondary" href={csvUrl}><Download size={15} /> Excel / CSV</a>
+          <a className="btn-secondary" href={csvUrl}><FileSpreadsheet size={15} /> Excel / CSV</a>
           <WhatsAppDoc kind="wholesale" id={Number(id)} from={range.from || undefined} to={range.to || undefined} />
           <VehicleStatementButton party="wholesale" id={Number(id)} name={c.name} from={range.from || undefined} to={range.to || undefined} />
           <button className="btn-secondary" disabled={!stmt.data} title="Sirf jo client ne khareeda — litre × rate = raqam, har cheez ka total. Payment aur balance nahi."
@@ -499,14 +500,14 @@ function ClientDetail({ id }: { id: string }) {
             {editRow && <FullEditEntry kind="wholesale" id={editRow.id} onClose={() => setEditRow(null)} onDone={refresh} />}
             {posEdit && <EditPosSupply x={posEdit} onClose={() => setPosEdit(null)} onDone={() => { setPosEdit(null); refresh(); }} />}
             {viewRow && <WholesaleEntryView clientId={Number(id)} txnId={viewRow.id} onClose={() => setViewRow(null)} />}
-            <LedgerTable rows={newestFirst(stmt.data.lines)} running tools movable={movable} onShifted={refresh} onView={(row) => setViewRow(row)} onEdit={can("entries.edit") || can("wholesale.manage") ? (row) => { if (row.sale_id && row.type === "supply") setPosEdit(row); else if (can("entries.edit")) setEditRow(row); else alert("Wholesale officer sirf POS se aayi supply (POS-…) edit kar sakta hai — baqi entries CEO badalta hai"); } : undefined} onVoid={(can("wholesale.void") || can("wholesale.manage")) ? async (row) => {
+            <LedgerTable rows={newestFirst(stmt.data.lines)} running tools movable={movable} onShifted={refresh} onView={(row) => setViewRow(row)} onEdit={can("entries.edit") || can("wholesale.manage") ? (row) => { if (row.sale_id && row.type === "supply") setPosEdit(row); else if (can("entries.edit")) setEditRow(row); else tell("Wholesale officer sirf POS se aayi supply (POS-…) edit kar sakta hai — baqi entries CEO badalta hai"); } : undefined} onVoid={(can("wholesale.void") || can("wholesale.manage")) ? async (row) => {
               if (row.type === "fuel_note") {
-                if (confirm(`Void this fuel payment of ${pkr(row.amount)}? Any bank movement will be reversed.`)) { await api(`/carriage/fuel-payments/${String(row.id).replace("bfp", "")}/void`, { body: {} }).catch((e) => alert(e.message)); refresh(); }
+                if (await askConfirm(`Void this fuel payment of ${pkr(row.amount)}? Any bank movement will be reversed.`)) { await api(`/carriage/fuel-payments/${String(row.id).replace("bfp", "")}/void`, { body: {} }).catch((e) => tell(e.message)); refresh(); }
                 return;
               }
               const a = await askCancel({ title: `Entry mansookh karein — ${row.type === "payment" ? "Payment" : row.type === "supply" ? "Supply" : row.type} #${row.id}`,
                 what: <><b>{pkr(row.amount)}</b> · {row.type}{row.product ? ` · ${num(row.litres, 2)} L` : ""}{row.method ? ` · ${row.method}` : ""}<div className="text-xs">{dt(row.txn_date)}{row.ref ? ` · ${row.ref}` : ""}{row.note ? ` · ${row.note}` : ""}</div></> });
-              if (a) { await api(`/wholesale/txns/${row.id}/void`, { body: { reason: a.reason }, headers: pinHeader(a) }).catch((e) => alert(e.message)); refresh(); }
+              if (a) { await api(`/wholesale/txns/${row.id}/void`, { body: { reason: a.reason }, headers: pinHeader(a) }).catch((e) => tell(e.message)); refresh(); }
             } : undefined} />
             <div className="flex justify-between bg-slate-50 px-4 py-2 text-sm"><span>Opening balance{stmt.data.opening_balance < -0.5 ? " (advance)" : ""}</span><span className="font-medium tabular-nums">{pkr(Math.abs(stmt.data.opening_balance))}</span></div>
           </div>

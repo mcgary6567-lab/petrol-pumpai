@@ -7,6 +7,7 @@ import { dOnly, PRODUCTS, num, pkr, pkrShort } from "../lib/format";
 import { ProofPhotos, ProofThumbs } from "./Capture";
 import { AccountPicker, BankLogo, BankNamePicker } from "./BankParts";
 import { useAuth } from "../App";
+import { askConfirm, askText } from "./Ask";
 
 const Ur = ({ children }: { children: React.ReactNode }) => <span lang="ur" dir="rtl" className="font-urdu">{children}</span>;
 const today = (n = 0) => new Date(Date.now() + 5 * 3600_000 + n * 86_400_000).toISOString().slice(0, 10);
@@ -154,7 +155,7 @@ export function OrdersTab({ onTrip }: { onTrip: () => void }) {
                   <button className="btn-primary !py-1.5 text-sm" onClick={() => nav(`/wholesale/voucher?client=${o.client_id}&order=${o.id}`)}><Truck size={14} /> Supply</button>
                   {o.phone && <a className="btn-secondary !px-2.5 !py-1.5" href={tel(o.phone)!} aria-label="Call"><Phone size={14} /></a>}
                   <button className="btn-secondary !px-2.5 !py-1.5 text-red-600" disabled={busy} aria-label="Cancel order" onClick={async () => {
-                    const reason = prompt("Why is this order cancelled?"); if (!reason) return;
+                    const reason = await askText("Why is this order cancelled?"); if (!reason) return;
                     if (await run(() => api(`/wholesale/orders/${o.id}`, { method: "PATCH", body: { cancel: reason } }), "Order cancelled")) reload();
                   }}><XCircle size={14} /></button>
                 </div>}
@@ -185,7 +186,7 @@ function ClientRequests() {
   if (!isCeo || !data || (!data.pending.length && !data.recent.length)) return null;
   const manage = true;
   const decide = async (id: number, decision: "approve" | "reject") => {
-    const reply = decision === "reject" ? (prompt("Message to the client (optional — reason):") ?? "") : (prompt("Message to the client (optional):") ?? "");
+    const reply = decision === "reject" ? (await askText("Message to the client (optional — reason):") ?? "") : (await askText("Message to the client (optional):") ?? "");
     if (await run(() => api(`/wholesale/requests/${id}/${decision}`, { body: { reply: reply || null } }), decision === "approve" ? "Approved — client told on WhatsApp" : "Declined — client told")) reload();
   };
   return (
@@ -290,7 +291,7 @@ export function CollectTab() {
                   {(q.status === "in_hand" || q.status === "deposited") && <button className="btn-primary min-h-9 !py-1 text-xs sm:min-h-0" onClick={() => setAct({ q, kind: "clear" })}><CheckCircle2 size={13} /> Cleared</button>}
                   {["in_hand", "deposited", "cleared"].includes(q.status) && <button className="btn-secondary min-h-9 !py-1 text-xs text-red-600 sm:min-h-0" onClick={() => setAct({ q, kind: "bounce" })}>Bounced</button>}
                   {q.status === "in_hand" && <button className="btn-secondary min-h-9 !px-2 !py-1 text-xs sm:min-h-0" title="Give back to the client" disabled={busy} onClick={async () => {
-                    const reason = prompt("Why is the cheque given back? (e.g. paid in cash instead)"); if (!reason) return;
+                    const reason = await askText("Why is the cheque given back? (e.g. paid in cash instead)"); if (!reason) return;
                     if (await run(() => api(`/wholesale/cheques/${q.id}/return`, { body: { reason } }), "Cheque marked as given back")) reload();
                   }}><Undo2 size={13} /></button>}
                 </div>}
@@ -307,7 +308,7 @@ export function CollectTab() {
               <div className="min-w-0 flex-1"><b>{p.client_name}</b> · {pkr(p.amount)} on {nice(p.promised_on)}
                 <div className="text-xs text-slate-500">{p.paid > 0 ? `Received ${pkr(p.paid)} since` : "Nothing received yet"}{p.note ? ` · ${p.note}` : ""}</div></div>
               <Badge tone={PROM[p.state].tone}>{PROM[p.state].label}</Badge>
-              {manage && p.state !== "kept" && <button className="text-xs text-slate-400 hover:text-red-600" disabled={busy} onClick={async () => { if (confirm("Remove this promise?") && await run(() => api(`/wholesale/promises/${p.id}`, { method: "DELETE" }), "Removed")) reload(); }}>remove</button>}
+              {manage && p.state !== "kept" && <button className="text-xs text-slate-400 hover:text-red-600" disabled={busy} onClick={async () => { if (await askConfirm("Remove this promise?") && await run(() => api(`/wholesale/promises/${p.id}`, { method: "DELETE" }), "Removed")) reload(); }}>remove</button>}
             </li>))}</ul> : <Empty>{q ? "Kuch nahi mila" : "No promises noted"}</Empty>}
           <div className="px-4 pb-2"><Pager {...prom} /></div>
         </div>

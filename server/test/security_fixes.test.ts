@@ -103,4 +103,5 @@ test("supplier page: goods on udhaar show once in the feed, and each supplier's 
   const s = ok(await call("admin", "GET", "/api/suppliers"), "suppliers").find((x: any) => x.id === sid);
   near(s.breakdown.opening, 1000000); near(s.breakdown.bought, 300000);
   near(s.breakdown.opening + s.breakdown.bought - s.breakdown.paid + s.breakdown.other, s.owed, "parts add up to the balance");
+  assert.ok(s.opening_info && s.opening_info.at, "purana baqi says when it was written");
 });
